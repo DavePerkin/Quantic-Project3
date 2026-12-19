@@ -51,6 +51,8 @@ MCP_DOWN_REPLY = ("I can't reach the HR systems right now, so I can't look up po
                   "again in a moment, or contact People Operations at people@meridianworks.example.")
 LLM_DOWN_REPLY = ("The assistant is temporarily unavailable. Please try again shortly, or contact People Operations "
                   "at people@meridianworks.example if it is urgent.")
+REF_RE = re.compile(r"(HR-[A-Z]+-\d+) §([\d.]+)")
+TICKET_CLAIM_RE = re.compile(r"[^.!?\n]*\b(?:prepared|created|opened|submitted|filed)\b[^.!?\n]*\bticket\b[^.!?\n]*[.!?]?", re.I)
 MISSING_INFO_QUESTIONS = {
     "dates": "What dates are you planning (start and end)?",
     "destination": "Where would you be working from (a US state or a country)?",
@@ -238,6 +240,16 @@ class HRAgent:
                                  "Tell the user you prepared a ticket for them to confirm."}
         if result.get("ok") and name == "draft_hr_email":
             turn.artifacts.append({"type": "email_draft", **result["draft"]})
+        if result.get("ok") and name == "check_policy_compliance":
+            # Load the policy sections behind each failed/passed rule so the answer can cite them (verified, not guessed).
+            refs = {(d, sec) for c in result.get("checks", []) for d, sec in REF_RE.findall(c.get("policy_ref", ""))}
+            for doc_id, sec in sorted(refs):
+                if f"{doc_id}:{sec}" in turn.retrieved:
+                    continue
+                sr = await self._mcp_call(turn, "get_policy_section", {"doc_id": doc_id, "section": sec})
+                for r in sr.get("sections", []) if sr.get("ok") else []:
+                    turn.retrieved.setdefault(f"{r['doc_id']}:{r['section']}",
+                                              {**r, "score": None, "snippet": best_snippet(r["text"], "")})
         if result.get("ok") and name == "search_policy_documents":
             for r in result["results"]:
                 turn.retrieved.setdefault(f"{r['doc_id']}:{r['section']}",
@@ -370,6 +382,9 @@ class HRAgent:
     def _finish(self, turn: Turn, route: dict, answer: str, refused: bool = False, clarification: bool = False,
                 degraded: bool = False, escalation: dict | None = None, verify_citations: bool = False) -> dict:
         citations, unverified = [], []
+        if not turn.new_pending and TICKET_CLAIM_RE.search(answer):
+            answer = TICKET_CLAIM_RE.sub("", answer).strip()
+            turn.add("guardrail", rule="false_action_claim_removed", detail="answer claimed a ticket but none was prepared")
         if verify_citations:
             retrieved = list(turn.retrieved.values())
             citations, unverified = extract_citations(answer, retrieved)

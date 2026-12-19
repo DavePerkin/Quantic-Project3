@@ -193,3 +193,20 @@ def test_mcp_outage_degrades_gracefully():
     out = asyncio.run(go())
     assert out["degraded"] and "can't reach the HR systems" in out["answer"]
     assert any(s["type"] == "recovery" for s in out["trace"]) and out["escalation"]["escalate"]
+
+
+def test_false_ticket_claim_is_removed():
+    fake = FakeChat({"intent": "remote_work_request", "needs_employee_data": True},
+                    [{"text": "You need an exception. I've prepared a ticket for you to confirm."}])
+    out, _ = run_agent(fake, "Can I work from Colorado for six weeks starting February 1?", employee="E002")
+    assert "ticket" not in out["answer"].lower()
+    assert any(t.get("rule") == "false_action_claim_removed" for t in out["trace"])
+
+
+def test_compliance_policy_sections_become_citable():
+    fake = FakeChat({"intent": "remote_work_request", "needs_employee_data": True, "search_query": "remote work policy"},
+                    [{"calls": [("check_policy_compliance", {"request_type": "temporary_remote_work", "start_date": "2027-02-01",
+                                                             "duration_days": 42, "destination": "CO"})]},
+                     {"text": "The annual limit is 30 calendar days [HR-REMOTE-001 §4.3], so you need an exception."}])
+    out, _ = run_agent(fake, "Can I work from Colorado for six weeks starting February 1?", employee="E002")
+    assert any(c["doc_id"] == "HR-REMOTE-001" and "4.3" in c["section"] for c in out["citations"]), out["unverified_citations"]
