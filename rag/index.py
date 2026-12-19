@@ -110,8 +110,9 @@ def get_section(doc_id: str, section: str) -> list[dict]:
         nums = r["section_numbers"]
         if section in nums or any(n.startswith(section + ".") for n in nums):
             rows.append({"chunk_id": r["chunk_id"], "doc_id": r["doc_id"], "title": r["title"],
-                         "section": r["section"], "section_title": r["section_title"],
-                         "text": r["text"], "snippet": _snippet(r["text"])})
+                         "section": r["section"], "section_numbers": r["section_numbers"],
+                         "section_title": r["section_title"], "text": r["text"],
+                         "snippet": _snippet(r["text"])})
     return rows
 
 

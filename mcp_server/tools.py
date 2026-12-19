@@ -20,7 +20,8 @@ def search_policy_documents(query: str, top_k: int = 5, doc_id: str | None = Non
     top_k = max(1, min(int(top_k), 10))
     results = search(query.strip(), k=top_k, doc_ids=[doc_id] if doc_id else None)
     slim = [{"doc_id": r["doc_id"], "title": r["title"], "section": r["section"],
-             "section_title": r["section_title"], "score": r["score"], "text": r["text"]} for r in results]
+             "section_numbers": r["section_numbers"], "section_title": r["section_title"],
+             "score": r["score"], "text": r["text"]} for r in results]
     return {"ok": True, "query": query, "count": len(slim), "results": slim,
             "citation_format": "[<doc_id> §<section>], for example [HR-PTO-001 §4.2]",
             "source": "policy corpus (Chroma index)"}
@@ -34,8 +35,8 @@ def get_policy_section(doc_id: str, section: str) -> dict:
         return data.error("section_not_found", f"No section {section} found in {doc_id}.",
                           hint="Use search_policy_documents to find the right document and section.")
     return {"ok": True, "doc_id": doc_id.strip().upper(), "section": section, "count": len(rows),
-            "sections": [{"section": r["section"], "section_title": r["section_title"], "title": r["title"],
-                          "text": r["text"]} for r in rows], "source": "policy corpus"}
+            "sections": [{"doc_id": r["doc_id"], "section": r["section"], "section_numbers": r["section_numbers"],
+                          "section_title": r["section_title"], "title": r["title"], "text": r["text"]} for r in rows], "source": "policy corpus"}
 
 
 # ------------------------------------------------------------------ employee data tools

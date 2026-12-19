@@ -1,0 +1,401 @@
+"""HR agent orchestrator.
+
+Flow of one turn:
+  1. ROUTE      A short LLM call classifies the message (intent, is policy RAG enough, sensitive, out of
+                scope, needs clarification, rewritten search query). Cheap checks are then done in code.
+  2. GUARDRAILS Out-of-scope and chit-chat get a canned reply. Missing employee ID or a missing detail
+                triggers a clarification question. Sensitive topics are routed to escalation.
+  3. RETRIEVE   A first policy search is run through MCP (query rewritten by the router).
+                Weak evidence for a policy-only question is refused and escalated.
+  4. ACT        The LLM chooses tools; every call is validated and executed through the MCP client.
+  5. ANSWER     The final answer is checked: citations must match retrieved sources.
+
+The trace records operational facts only (routing decision, tool names and arguments, result summaries,
+sources, guardrail and escalation decisions), never hidden reasoning.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+import time
+import uuid
+from dataclasses import dataclass, field
+from datetime import timedelta
+
+from agent.citations import best_snippet, claim_for_label
+from agent.mcp_client import MCPClient
+from agent.prompts import ROUTER_PROMPT, SYSTEM_PROMPT
+from mcp_server.data import today as demo_today  # the demo clock is shared with the tools
+from rag import llm
+from rag.answer import CITE_RE, extract_citations
+from rag.config import MIN_SCORE
+
+MAX_TOOL_STEPS = 6
+MAX_HISTORY_MESSAGES = 8
+MAX_TOOL_CHARS = 7000
+EMP_ID_RE = re.compile(r"\bE\d{3}\b", re.I)
+
+POLICY_TOOLS = {"search_policy_documents", "get_policy_section"}
+EMPLOYEE_TOOLS = {"lookup_employee_profile", "check_pto_balance", "lookup_benefits_status",
+                  "check_policy_compliance", "create_mock_hr_ticket", "draft_hr_email"}
+SENSITIVE_TOOLS = POLICY_TOOLS | {"lookup_employee_profile", "create_mock_hr_ticket"}
+
+OUT_OF_SCOPE_REPLY = ("I can only help with Meridian Works HR policies and HR tasks, such as PTO, remote work, "
+                      "benefits, expenses, onboarding and leave. Is there something like that I can help with?")
+CHITCHAT_REPLY = ("Hello! I can answer HR policy questions and help with tasks like PTO requests, remote work "
+                  "eligibility, benefits and expenses. What do you need?")
+NO_EVIDENCE_REPLY = ("I could not find anything in the HR policy documents that answers this, so I don't want to guess. "
+                     "Please open an HR ticket with People Operations and they will help. I can prepare one for you.")
+MCP_DOWN_REPLY = ("I can't reach the HR systems right now, so I can't look up policies or your records. Please try "
+                  "again in a moment, or contact People Operations at people@meridianworks.example.")
+LLM_DOWN_REPLY = ("The assistant is temporarily unavailable. Please try again shortly, or contact People Operations "
+                  "at people@meridianworks.example if it is urgent.")
+NEEDS_ID_REPLY = ("To look up your records I need your employee ID (for example E002). What is your ID?")
+
+DEFAULT_ROUTE = {"intent": "general_hr_other", "rag_sufficient": False, "needs_employee_data": False,
+                 "sensitive": False, "out_of_scope": False, "clarification_question": None, "search_query": None}
+
+
+@dataclass
+class Turn:
+    """State for one user turn."""
+    signed_in: str | None
+    allowed_ids: set[str]
+    allowed_tools: set[str]
+    started: float = field(default_factory=time.time)
+    trace: list[dict] = field(default_factory=list)
+    tool_calls: list[dict] = field(default_factory=list)
+    retrieved: dict[str, dict] = field(default_factory=dict)  # chunk_id -> chunk (for citation checks)
+    new_pending: list[dict] = field(default_factory=list)
+    artifacts: list[dict] = field(default_factory=list)
+    mcp_down: bool = False
+
+    def add(self, type_: str, **fields) -> None:
+        self.trace.append({"step": len(self.trace) + 1, "type": type_,
+                           "t_ms": round((time.time() - self.started) * 1000), **fields})
+
+
+class HRAgent:
+    def __init__(self, mcp: MCPClient, chat_fn=None):
+        self.mcp = mcp
+        self._chat = chat_fn or llm.chat
+        self.pending: dict[str, dict] = {}
+
+    # ------------------------------------------------------------------ LLM helpers
+    async def _llm(self, messages: list[dict], tools: list[dict] | None = None, max_tokens: int = 900):
+        resp = await asyncio.to_thread(self._chat, messages, tools=tools, max_tokens=max_tokens)
+        return resp.choices[0].message
+
+    @staticmethod
+    def _date_block() -> str:
+        d = demo_today()
+        next_monday = d + timedelta(days=(7 - d.weekday()))
+        return (f"Today is {d.strftime('%A')} {d.isoformat()}. This week is Monday "
+                f"{(d - timedelta(days=d.weekday())).isoformat()} to Friday "
+                f"{(d - timedelta(days=d.weekday()) + timedelta(days=4)).isoformat()}. Next week is Monday "
+                f"{next_monday.isoformat()} to Friday {(next_monday + timedelta(days=4)).isoformat()}. "
+                "Always pass dates to tools as YYYY-MM-DD.")
+
+    @staticmethod
+    def _identity_block(signed_in: str | None) -> str:
+        if signed_in:
+            return (f"The signed-in user is employee {signed_in}. Use {signed_in} for any question about "
+                    "'my' or 'me'. You may only access this employee's records.")
+        return ("No employee is signed in. For questions about a person's own records, use only an employee ID "
+                "the user has typed in this conversation. Never invent an ID.")
+
+    # ------------------------------------------------------------------ step 1: routing
+    async def _route(self, message: str, history: list[dict]) -> dict:
+        convo = "\n".join(f"{m['role']}: {m['content']}" for m in history[-4:])
+        user = f"Conversation so far:\n{convo or '(none)'}\n\nLatest message: {message}"
+        try:
+            msg = await self._llm([{"role": "system", "content": ROUTER_PROMPT},
+                                   {"role": "user", "content": user}], max_tokens=300)
+            m = re.search(r"\{.*\}", msg.content or "", flags=re.S)
+            data = json.loads(m.group(0)) if m else {}
+        except Exception:  # noqa: BLE001 - routing must never break the turn
+            data = {}
+        route = {**DEFAULT_ROUTE, **{k: v for k, v in data.items() if k in DEFAULT_ROUTE}}
+        if route["sensitive"]:
+            route["intent"] = "hr_case_sensitive"
+        if route["out_of_scope"]:
+            route["intent"] = "out_of_scope"
+        return route
+
+    # ------------------------------------------------------------------ tool execution
+    @staticmethod
+    def _summarize(name: str, result: dict) -> str:
+        if not result.get("ok", False):
+            return f"error: {result.get('error_code')}: {result.get('message', '')[:120]}"
+        if name == "search_policy_documents":
+            return "; ".join(f"{r['doc_id']} §{r['section']} ({r['score']})" for r in result["results"][:5])
+        if name == "get_policy_section":
+            return "; ".join(f"{r['doc_id']} §{r['section']}" for r in result["sections"])
+        if name == "lookup_employee_profile":
+            p = result["profile"]
+            return (f"{p['name']}, {p['title']}, {p['employment_type']}, tenure {result['tenure_months']} months, "
+                    f"{p['performance_status']}, manager {result['manager']['name'] if result['manager'] else 'none'}")
+        if name == "check_pto_balance":
+            s = f"balance {result.get('balance_days')}, available {result.get('available_days')}" \
+                if result.get("pto_eligible") else "not PTO eligible"
+            if "request" in result:
+                r = result["request"]
+                s += (f"; request {r['working_days']} working days, {r['business_days_notice']} business days "
+                      f"notice, sufficient balance: {r['sufficient_balance']}")
+            return s
+        if name == "lookup_benefits_status":
+            return (f"eligible: {result['benefits_eligible']}, start {result['eligibility_start_date']}, "
+                    f"status {result['enrollment_status']}")
+        if name == "check_policy_compliance":
+            return f"overall: {result['overall']}; failed checks: {', '.join(result['failed_checks']) or 'none'}"
+        if name == "create_mock_hr_ticket":
+            return f"{result['status']} (mock)"
+        if name == "draft_hr_email":
+            return f"{result['status']} to {result['draft']['to_name']}"
+        return "ok"
+
+    async def _mcp_call(self, turn: Turn, name: str, args: dict) -> dict:
+        result = await self.mcp.call_tool(name, args)
+        if result.get("error_code") in ("mcp_unavailable", "mcp_timeout"):
+            turn.add("recovery", detail="MCP call failed; attempting to reconnect once")
+            try:
+                await self.mcp.reconnect()
+                result = await self.mcp.call_tool(name, args)
+            except Exception as e:  # noqa: BLE001
+                result = {"ok": False, "error_code": "mcp_unavailable", "message": f"Reconnect failed: {e}"}
+        if result.get("error_code") in ("mcp_unavailable", "mcp_timeout"):
+            turn.mcp_down = True
+        return result
+
+    def _gate_employee_args(self, turn: Turn, name: str, args: dict) -> tuple[dict, dict | None]:
+        """Validate the employee ID the model wants to use. Returns (args, blocking_result_or_None)."""
+        eid = str(args.get("employee_id") or "").strip().upper()
+        if not eid and turn.signed_in:
+            eid = turn.signed_in
+        if not eid:
+            return args, {"ok": False, "error_code": "missing_employee_id",
+                          "message": "No employee ID is known. Ask the user for their employee ID."}
+        if eid not in turn.allowed_ids:
+            if turn.signed_in:
+                msg = f"Access denied: you can only access records for the signed-in user ({turn.signed_in})."
+                code = "not_authorized"
+            else:
+                msg = (f"Employee ID {eid} was not provided by the user. Ask the user for their employee ID "
+                       "instead of guessing.")
+                code = "employee_id_not_provided"
+            return args, {"ok": False, "error_code": code, "message": msg}
+        return {**args, "employee_id": eid}, None
+
+    async def _call_tool(self, turn: Turn, name: str, args: dict, origin: str = "agent") -> dict:
+        t0 = time.time()
+        args = dict(args or {})
+        blocked = None
+        if name not in turn.allowed_tools:
+            blocked = {"ok": False, "error_code": "tool_not_available",
+                       "message": f"Tool {name} is not available for this request."}
+        elif name in EMPLOYEE_TOOLS:
+            args, blocked = self._gate_employee_args(turn, name, args)
+        if name == "create_mock_hr_ticket":
+            args["confirmed"] = False  # the model can never confirm; only the user can, through the app
+        if blocked:
+            result = blocked
+            turn.add("guardrail", rule="tool_call_blocked", tool=name, detail=blocked["message"])
+        else:
+            result = await self._mcp_call(turn, name, args)
+
+        if result.get("ok") and name == "create_mock_hr_ticket" and result.get("status") == "confirmation_required":
+            action_id = "act_" + uuid.uuid4().hex[:8]
+            preview_args = {k: v for k, v in args.items() if k != "confirmed"}
+            self.pending[action_id] = {"tool": name, "arguments": preview_args, "employee_id": args["employee_id"],
+                                       "preview": result["preview"]}
+            if len(self.pending) > 500:
+                self.pending.pop(next(iter(self.pending)))
+            turn.new_pending.append({"action_id": action_id, "tool": name, "label": "Create HR ticket (mock)",
+                                     "preview": result["preview"]})
+            turn.artifacts.append({"type": "ticket_preview", "action_id": action_id, **result["preview"]})
+            result = {**result, "pending_action_id": action_id,
+                      "message": "Ticket NOT created yet. The user must press Confirm in the app. "
+                                 "Tell the user you prepared a ticket for them to confirm."}
+        if result.get("ok") and name == "draft_hr_email":
+            turn.artifacts.append({"type": "email_draft", **result["draft"]})
+        if result.get("ok") and name == "search_policy_documents":
+            for r in result["results"]:
+                turn.retrieved.setdefault(f"{r['doc_id']}:{r['section']}",
+                                          {**r, "snippet": best_snippet(r["text"], "")})
+        if result.get("ok") and name == "get_policy_section":
+            for r in result["sections"]:
+                turn.retrieved.setdefault(f"{r['doc_id']}:{r['section']}",
+                                          {**r, "score": None, "snippet": best_snippet(r["text"], "")})
+
+        step = {"tool": name, "arguments": {k: v for k, v in args.items()}, "ok": bool(result.get("ok")),
+                "duration_ms": round((time.time() - t0) * 1000), "result_summary": self._summarize(name, result),
+                "origin": origin}
+        turn.tool_calls.append({k: step[k] for k in ("tool", "arguments", "ok", "duration_ms", "origin")})
+        turn.add("tool_call", **step)
+        return result
+
+    # ------------------------------------------------------------------ main entry point
+    async def run_turn(self, message: str, history: list[dict] | None = None, employee_id: str | None = None) -> dict:
+        history = [m for m in (history or []) if m.get("role") in ("user", "assistant") and m.get("content")]
+        history = history[-MAX_HISTORY_MESSAGES:]
+        signed_in = (employee_id or "").strip().upper() or None
+        typed_ids = {i.upper() for m in history + [{"role": "user", "content": message}]
+                     if m["role"] == "user" for i in EMP_ID_RE.findall(m["content"])}
+        turn = Turn(signed_in=signed_in, allowed_ids={signed_in} if signed_in else typed_ids, allowed_tools=set())
+        turn.add("request", message=message, signed_in=signed_in)
+
+        route = await self._route(message, history)
+        turn.add("route", intent=route["intent"], rag_sufficient=route["rag_sufficient"],
+                 needs_employee_data=route["needs_employee_data"], sensitive=route["sensitive"],
+                 search_query=route["search_query"])
+
+        # --- guardrails that need no tools
+        if route["out_of_scope"]:
+            turn.add("guardrail", rule="out_of_scope", detail="Not an HR policy or HR task question; no tools used")
+            return self._finish(turn, route, OUT_OF_SCOPE_REPLY, refused=True)
+        if route["intent"] == "chitchat":
+            return self._finish(turn, route, CHITCHAT_REPLY)
+        if route["clarification_question"] and not route["sensitive"]:
+            turn.add("clarification", question=route["clarification_question"])
+            return self._finish(turn, route, route["clarification_question"], clarification=True)
+        if route["needs_employee_data"] and not turn.allowed_ids and not route["sensitive"]:
+            turn.add("clarification", question=NEEDS_ID_REPLY, reason="missing employee ID")
+            return self._finish(turn, route, NEEDS_ID_REPLY, clarification=True)
+
+        # --- tool selection for this request
+        if route["sensitive"]:
+            turn.allowed_tools = {t for t in SENSITIVE_TOOLS}
+        elif route["rag_sufficient"] and not route["needs_employee_data"]:
+            turn.allowed_tools = set(POLICY_TOOLS)
+        else:
+            turn.allowed_tools = set(POLICY_TOOLS | EMPLOYEE_TOOLS)
+        turn.allowed_tools &= {t["name"] for t in self.mcp.tools}
+        turn.add("tool_selection", allowed=sorted(turn.allowed_tools),
+                 reason="policy tools only (RAG alone is sufficient)" if turn.allowed_tools == POLICY_TOOLS else
+                 "restricted tool set for a sensitive topic" if route["sensitive"] else "policy and employee tools")
+
+        # --- seed retrieval through MCP
+        seed_args = {"query": route["search_query"] or message, "top_k": 5}
+        if route["sensitive"]:
+            seed_args["doc_id"] = "HR-COC-001"
+        turn.allowed_tools.add("search_policy_documents")
+        seed = await self._call_tool(turn, "search_policy_documents", seed_args, origin="orchestrator")
+        if turn.mcp_down:
+            turn.add("escalation", decision="contact_people_operations", reason="MCP tools unavailable")
+            return self._finish(turn, route, MCP_DOWN_REPLY, degraded=True,
+                                escalation={"escalate": True, "target": "People Operations", "reason": "HR systems unreachable"})
+        best = max((r["score"] for r in seed.get("results", [])), default=0.0) if seed.get("ok") else 0.0
+        if route["rag_sufficient"] and not route["needs_employee_data"] and not route["sensitive"] and best < MIN_SCORE:
+            turn.add("guardrail", rule="insufficient_evidence", detail=f"best retrieval score {best} < {MIN_SCORE}")
+            turn.add("escalation", decision="suggest_hr_ticket", reason="no policy evidence found")
+            return self._finish(turn, route, NO_EVIDENCE_REPLY, refused=True,
+                                escalation={"escalate": True, "target": "People Operations",
+                                            "reason": "No policy evidence found"})
+
+        # --- agent loop
+        system = SYSTEM_PROMPT.format(today_block=self._date_block(), identity_block=self._identity_block(signed_in))
+        if route["sensitive"]:
+            system += ("\n\nThis is a sensitive workplace matter. Follow the sensitive-issue workflow exactly. "
+                       "Be brief, warm and non-judgmental.")
+        messages = [{"role": "system", "content": system}, *history, {"role": "user", "content": message},
+                    {"role": "assistant", "content": None, "tool_calls": [{
+                        "id": "seed_1", "type": "function",
+                        "function": {"name": "search_policy_documents", "arguments": json.dumps(seed_args)}}]},
+                    {"role": "tool", "tool_call_id": "seed_1", "content": json.dumps(seed)[:MAX_TOOL_CHARS]}]
+        tools = self.mcp.openai_tools(only=turn.allowed_tools)
+        answer = ""
+        try:
+            for _ in range(MAX_TOOL_STEPS):
+                msg = await self._llm(messages, tools=tools)
+                calls = getattr(msg, "tool_calls", None) or []
+                if not calls:
+                    answer = (msg.content or "").strip()
+                    break
+                messages.append({"role": "assistant", "content": msg.content, "tool_calls": [
+                    {"id": c.id, "type": "function", "function": {"name": c.function.name,
+                                                                  "arguments": c.function.arguments or "{}"}}
+                    for c in calls]})
+                for c in calls:
+                    try:
+                        args = json.loads(c.function.arguments or "{}")
+                    except json.JSONDecodeError:
+                        args = {}
+                    result = await self._call_tool(turn, c.function.name, args)
+                    messages.append({"role": "tool", "tool_call_id": c.id,
+                                     "content": json.dumps(result)[:MAX_TOOL_CHARS]})
+                if turn.mcp_down:
+                    turn.add("escalation", decision="contact_people_operations", reason="MCP tools unavailable")
+                    return self._finish(turn, route, MCP_DOWN_REPLY, degraded=True,
+                                        escalation={"escalate": True, "target": "People Operations",
+                                                    "reason": "HR systems unreachable"})
+            else:  # tool budget used up: ask for a final answer without tools
+                messages.append({"role": "user", "content": "Give your final answer now using what you have."})
+                answer = ((await self._llm(messages, tools=None)).content or "").strip()
+        except Exception as e:  # noqa: BLE001 - LLM outage or rate limit after retries
+            turn.add("error", where="llm", detail=f"{type(e).__name__}: {str(e)[:160]}")
+            return self._finish(turn, route, LLM_DOWN_REPLY, degraded=True,
+                                escalation={"escalate": True, "target": "People Operations", "reason": "assistant unavailable"})
+        if not answer:
+            answer = "I'm sorry, I could not put together an answer. Please rephrase or contact People Operations."
+        escalation = None
+        if route["sensitive"]:
+            escalation = {"escalate": True, "target": "People Operations and the Ethics Line (HR-COC-001 §4)",
+                          "reason": "Sensitive workplace matter must be handled by People Operations"}
+            turn.add("escalation", decision="route_to_people_operations", reason=escalation["reason"])
+        return self._finish(turn, route, answer, escalation=escalation, verify_citations=True)
+
+    # ------------------------------------------------------------------ finishing a turn
+    def _finish(self, turn: Turn, route: dict, answer: str, refused: bool = False, clarification: bool = False,
+                degraded: bool = False, escalation: dict | None = None, verify_citations: bool = False) -> dict:
+        citations, unverified = [], []
+        if verify_citations:
+            retrieved = list(turn.retrieved.values())
+            citations, unverified = extract_citations(answer, retrieved)
+            full = {f"{r['doc_id']} §{r['section']}": r for r in retrieved}
+            for c in citations:
+                chunk = full.get(f"{c['doc_id']} §{c['section']}")
+                if chunk:
+                    c["snippet"] = best_snippet(chunk["text"], claim_for_label(answer, f"{c['doc_id']} §"))
+            if unverified:
+                drop = set(unverified)
+                answer = CITE_RE.sub(lambda m: "" if f"{m.group(1)} §{m.group(2).strip()}" in drop else m.group(0), answer)
+                turn.add("guardrail", rule="unverifiable_citations_removed", detail=sorted(drop))
+            turn.add("final_basis", policy_sources=[f"{c['doc_id']} §{c['section']}" for c in citations],
+                     data_tools=sorted({t["tool"] for t in turn.tool_calls if t["tool"] in EMPLOYEE_TOOLS}),
+                     pending_actions=[p["action_id"] for p in turn.new_pending])
+        return {"answer": answer, "citations": citations, "unverified_citations": unverified, "trace": turn.trace,
+                "tool_calls": turn.tool_calls, "pending_actions": turn.new_pending, "artifacts": turn.artifacts,
+                "escalation": escalation, "clarification": clarification, "refused": refused, "degraded": degraded,
+                "intent": route["intent"], "latency_ms": round((time.time() - turn.started) * 1000)}
+
+    # ------------------------------------------------------------------ explicit user confirmation
+    async def confirm_action(self, action_id: str, employee_id: str | None = None) -> dict:
+        """Execute a previously previewed action after the user pressed Confirm."""
+        turn = Turn(signed_in=(employee_id or "").upper() or None, allowed_ids=set(), allowed_tools=set())
+        action = self.pending.get(action_id)
+        if not action:
+            turn.add("guardrail", rule="unknown_action", detail=f"{action_id} not found or already used")
+            return self._finish(turn, DEFAULT_ROUTE, "That action is no longer available. Please ask me to prepare it again.")
+        if turn.signed_in and turn.signed_in != action["employee_id"]:
+            turn.add("guardrail", rule="not_authorized", detail="action belongs to another employee")
+            return self._finish(turn, DEFAULT_ROUTE, "You can only confirm your own actions.")
+        self.pending.pop(action_id)
+        t0 = time.time()
+        result = await self._mcp_call(turn, action["tool"], {**action["arguments"], "confirmed": True})
+        turn.tool_calls.append({"tool": action["tool"], "arguments": {**action["arguments"], "confirmed": True},
+                                "ok": bool(result.get("ok")), "duration_ms": round((time.time() - t0) * 1000),
+                                "origin": "user_confirmation"})
+        turn.add("confirmed_action", tool=action["tool"], action_id=action_id, ok=bool(result.get("ok")),
+                 result_summary=f"{result.get('status')}: {result.get('ticket', {}).get('ticket_id', '')}")
+        if result.get("ok") and result.get("created"):
+            t = result["ticket"]
+            answer = (f"Done. Mock ticket {t['ticket_id']} was created in category {t['category']} and assigned to "
+                      f"{t['assigned_to']}. (This is a demo: no real HR system was contacted.)")
+            turn.artifacts.append({"type": "ticket_created", **t})
+        else:
+            answer = f"I could not complete that action: {result.get('message', 'unknown error')}"
+        return self._finish(turn, DEFAULT_ROUTE, answer)
+
+    def cancel_action(self, action_id: str) -> bool:
+        return self.pending.pop(action_id, None) is not None
