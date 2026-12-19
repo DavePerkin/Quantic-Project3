@@ -60,7 +60,8 @@ def test_pto_workflow_uses_mcp_tools_and_verified_citations():
     assert tools_used(out) == ["search_policy_documents", "check_pto_balance"]
     assert out["tool_calls"][0]["origin"] == "orchestrator"
     assert out["tool_calls"][1]["arguments"]["employee_id"] == "E002"  # filled from the signed-in user
-    assert [c["doc_id"] for c in out["citations"]] == ["HR-PTO-001"] and not out["unverified_citations"]
+    assert {c["doc_id"] for c in out["citations"]} == {"HR-PTO-001"} and not out["unverified_citations"]
+    assert "too short" in out["answer"] and any("4.2" in c["section"] for c in out["citations"])  # rendered from the tool result
     kinds = [s["type"] for s in out["trace"]]
     assert kinds[:3] == ["request", "route", "tool_selection"] and kinds[-1] == "final_basis"
 
@@ -215,3 +216,55 @@ def test_compliance_policy_sections_become_citable():
 def test_date_block_resolves_yearless_dates_forward():
     from agent.orchestrator import HRAgent
     assert "'February 1' means 2027-02-01" in HRAgent._date_block()
+
+
+def test_combined_citations_are_split_and_verified():
+    from rag.answer import split_combined_citations
+    assert split_combined_citations("x [HR-REMOTE-001 §4.2; HR-SEC-001 §3] y") == "x [HR-REMOTE-001 §4.2] [HR-SEC-001 §3] y"
+    assert split_combined_citations("x [HR-PTO-001 §4.2]") == "x [HR-PTO-001 §4.2]"
+
+
+def test_false_email_claim_removed_and_failed_checks_cited():
+    fake = FakeChat({"intent": "remote_work_request", "needs_employee_data": True},
+                    [{"calls": [("check_policy_compliance", {"request_type": "temporary_remote_work", "start_date": "2027-02-01",
+                                                             "duration_days": 42, "destination": "CO"})]},
+                     {"text": "You need an exception. I've prepared a draft email to your manager. Please review and confirm the email draft."}])
+    out, _ = run_agent(fake, "Can I work from Colorado for six weeks starting February 1?", employee="E002")
+    assert "draft email" not in out["answer"].lower() and "email draft" not in out["answer"].lower()
+    labels = {f"{c['doc_id']} §{c['section']}" for c in out["citations"]}
+    assert any("4.2" in l for l in labels) and any("4.3" in l for l in labels)
+
+
+def test_snippet_matches_the_cited_section_not_just_the_document():
+    fake = FakeChat({"intent": "remote_work_request", "needs_employee_data": True},
+                    [{"calls": [("check_policy_compliance", {"request_type": "temporary_remote_work", "start_date": "2027-02-01",
+                                                             "duration_days": 42, "destination": "CO"})]}, {"text": "x"}])
+    out, _ = run_agent(fake, "Can I work from Colorado for six weeks starting February 1?", employee="E002")
+    c = next(c for c in out["citations"] if "4.3" in c["section"])
+    assert "30" in c["snippet"], c["snippet"]
+
+
+def test_pto_answer_is_rendered_from_tool_with_balance_and_notice():
+    fake = FakeChat({"intent": "pto_request", "needs_employee_data": True},
+                    [{"calls": [("check_pto_balance", {"start_date": "2027-02-08", "end_date": "2027-02-10"})]}, {"text": "x"}])
+    out, _ = run_agent(fake, "Notice for 3 days PTO and do I have the balance for Feb 8-10?", employee="E002")
+    a = out["answer"]
+    assert "You can request this time off" in a and "6.5 available" in a and "5 business days" in a and "29" in a
+    snippet = next(c["snippet"] for c in out["citations"] if "4.2" in c["section"])
+    assert "5 business days" in snippet, snippet
+
+
+def test_pto_new_hire_and_short_balance_are_flagged():
+    fake = FakeChat({"intent": "pto_request", "needs_employee_data": True},
+                    [{"calls": [("check_pto_balance", {"start_date": "2027-02-08", "end_date": "2027-02-12"})]}, {"text": "x"}])
+    out, _ = run_agent(fake, "PTO Feb 8-12?", employee="E006")
+    assert "This request has a problem" in out["answer"] and "only 1.25 available" in out["answer"]
+
+
+def test_sensitive_reply_is_templated_cited_and_ticket_is_prepared_not_created():
+    fake = FakeChat({"intent": "hr_case_sensitive", "sensitive": True, "needs_employee_data": True}, [{"text": "I think that is harassment."}])
+    out, _ = run_agent(fake, "My manager keeps making comments about my accent", employee="E009")
+    assert "harassment" not in out["answer"].lower() and "People Operations" in out["answer"]
+    assert out["pending_actions"] and out["pending_actions"][0]["preview"]["category"] == "Workplace Conduct"
+    assert not out["unverified_citations"] and {c["section"] for c in out["citations"]} >= {"6.1-6.3", "4.1-4.2"}
+    assert out["escalation"]

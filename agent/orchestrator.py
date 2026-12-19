@@ -21,14 +21,14 @@ import re
 import time
 import uuid
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import date, timedelta
 
-from agent.citations import best_snippet, claim_for_label
+from agent.citations import best_snippet, claim_for_chunk
 from agent.mcp_client import MCPClient
 from agent.prompts import ROUTER_PROMPT, SYSTEM_PROMPT
 from mcp_server.data import today as demo_today  # the demo clock is shared with the tools
 from rag import llm
-from rag.answer import CITE_RE, extract_citations
+from rag.answer import CITE_RE, extract_citations, split_combined_citations
 from rag.config import MIN_SCORE
 
 MAX_TOOL_STEPS = 6
@@ -52,6 +52,9 @@ MCP_DOWN_REPLY = ("I can't reach the HR systems right now, so I can't look up po
 LLM_DOWN_REPLY = ("The assistant is temporarily unavailable. Please try again shortly, or contact People Operations "
                   "at people@meridianworks.example if it is urgent.")
 REF_RE = re.compile(r"(HR-[A-Z]+-\d+) §([\d.]+)")
+EMAIL_CLAIM_RE = re.compile(
+    r"[^.!?\n]*\b(?:I've|I have|I)\s+(?:prepared|drafted|written|created|sent)\b[^.!?\n]*\b(?:email|message|draft)\b[^.!?\n]*[.!?]?", re.I)
+REVIEW_DRAFT_RE = re.compile(r"[^.!?\n]*\b(?:review|confirm)\b[^.!?\n]*\b(?:email|message) draft\b[^.!?\n]*[.!?]?", re.I)
 TICKET_CLAIM_RE = re.compile(r"[^.!?\n]*\b(?:prepared|created|opened|submitted|filed)\b[^.!?\n]*\bticket\b[^.!?\n]*[.!?]?", re.I)
 MISSING_INFO_QUESTIONS = {
     "dates": "What dates are you planning (start and end)?",
@@ -82,6 +85,8 @@ class Turn:
     new_pending: list[dict] = field(default_factory=list)
     artifacts: list[dict] = field(default_factory=list)
     mcp_down: bool = False
+    compliance: dict | None = None
+    pto: dict | None = None
 
     def add(self, type_: str, **fields) -> None:
         self.trace.append({"step": len(self.trace) + 1, "type": type_,
@@ -246,9 +251,14 @@ class HRAgent:
                                  "Tell the user you prepared a ticket for them to confirm."}
         if result.get("ok") and name == "draft_hr_email":
             turn.artifacts.append({"type": "email_draft", **result["draft"]})
+        if result.get("ok") and name == "check_pto_balance" and result.get("pto_eligible") is not None:
+            turn.pto = result
+            await self._load_sections(turn, set(REF_RE.findall(" ".join(result.get("policy_refs", {}).values()))))
         if result.get("ok") and name == "check_policy_compliance":
+            turn.compliance = result
             # Load the policy sections behind each failed/passed rule so the answer can cite them (verified, not guessed).
             refs = {(d, sec) for c in result.get("checks", []) for d, sec in REF_RE.findall(c.get("policy_ref", ""))}
+            refs |= set(REF_RE.findall(result.get("exception_notice") or ""))
             for doc_id, sec in sorted(refs):
                 if f"{doc_id}:{sec}" in turn.retrieved:
                     continue
@@ -379,6 +389,13 @@ class HRAgent:
             answer = "I'm sorry, I could not put together an answer. Please rephrase or contact People Operations."
         escalation = None
         if route["sensitive"]:
+            await self._load_sections(turn, {("HR-COC-001", "6.1"), ("HR-COC-001", "4.1"), ("HR-COC-001", "4.4"), ("HR-COC-001", "5.1")})
+            if signed_in and not turn.new_pending:
+                turn.allowed_tools.add("create_mock_hr_ticket")
+                await self._call_tool(turn, "create_mock_hr_ticket", {
+                    "employee_id": signed_in, "category": "Workplace Conduct", "priority": "high", "confidential": True,
+                    "summary": "Workplace concern raised through the HR assistant", "details": message[:500]},
+                    origin="orchestrator")
             escalation = {"escalate": True, "target": "People Operations and the Ethics Line (HR-COC-001 §4)",
                           "reason": "Sensitive workplace matter must be handled by People Operations"}
             turn.add("escalation", decision="route_to_people_operations", reason=escalation["reason"])
@@ -391,14 +408,25 @@ class HRAgent:
         if not turn.new_pending and TICKET_CLAIM_RE.search(answer):
             answer = TICKET_CLAIM_RE.sub("", answer).strip()
             turn.add("guardrail", rule="false_action_claim_removed", detail="answer claimed a ticket but none was prepared")
+        if not any(a.get("type") == "email_draft" for a in turn.artifacts) and EMAIL_CLAIM_RE.search(answer):
+            answer = REVIEW_DRAFT_RE.sub("", EMAIL_CLAIM_RE.sub("", answer)).strip()
+            turn.add("guardrail", rule="false_action_claim_removed", detail="answer claimed an email draft but none was made")
         if verify_citations:
+            answer = split_combined_citations(answer)
+            if not (refused or clarification or degraded):
+                if route["sensitive"]:
+                    answer = self._render_sensitive(turn)
+                elif turn.compliance:
+                    answer = self._render_compliance(turn, answer)
+                elif turn.pto and route["intent"] == "pto_request":
+                    answer = self._render_pto(turn)
             retrieved = list(turn.retrieved.values())
             citations, unverified = extract_citations(answer, retrieved)
             full = {f"{r['doc_id']} §{r['section']}": r for r in retrieved}
             for c in citations:
                 chunk = full.get(f"{c['doc_id']} §{c['section']}")
                 if chunk:
-                    c["snippet"] = best_snippet(chunk["text"], claim_for_label(answer, f"{c['doc_id']} §"))
+                    c["snippet"] = best_snippet(chunk["text"], claim_for_chunk(answer, chunk))
             if unverified:
                 drop = set(unverified)
                 answer = CITE_RE.sub(lambda m: "" if f"{m.group(1)} §{m.group(2).strip()}" in drop else m.group(0), answer)
@@ -410,6 +438,128 @@ class HRAgent:
                 "tool_calls": turn.tool_calls, "pending_actions": turn.new_pending, "artifacts": turn.artifacts,
                 "escalation": escalation, "clarification": clarification, "refused": refused, "degraded": degraded,
                 "intent": route["intent"], "latency_ms": round((time.time() - turn.started) * 1000)}
+
+    def _render_pto(self, turn: Turn) -> str:
+        r = turn.pto
+        refs = r.get("policy_refs", {})
+        cite = lambda k: f"[{refs[k]}]" if k in refs else ""  # noqa: E731
+        if not r.get("pto_eligible"):
+            return (f"{r['name']} is not eligible for PTO: {r.get('reason', 'PTO does not apply to this worker type.')} "
+                    "People Operations can confirm what time-off options apply.")
+        req = r.get("request")
+        fmt = self._fmt_date
+        out = []
+        if req:
+            ok = req["sufficient_balance"] and req["notice_met"] and r["past_30_day_waiting_period"]
+            out.append(f"**{'You can request this time off' if ok else 'This request has a problem'}.** PTO for "
+                       f"{fmt(req['start_date'])} to {fmt(req['end_date'])} is {req['working_days']} working day"
+                       f"{'' if req['working_days'] == 1 else 's'}"
+                       + (f" (holidays are not counted: {', '.join(req['holidays_in_range'])})" if req["holidays_in_range"] else "") + ".")
+            out.append("\n**What the check found**")
+            if not r["past_30_day_waiting_period"]:
+                out.append(f"- You have been employed {r['days_employed']} days; PTO can be used only after 30 calendar days. {cite('waiting_period')}")
+            if req["sufficient_balance"]:
+                out.append(f"- Balance: {r['balance_days']} days, {r['pending_days']} already pending, so {r['available_days']} available. "
+                           f"This request leaves {req['balance_after_request']} days. {cite('balance_rule')}")
+            else:
+                out.append(f"- Balance: {r['balance_days']} days, {r['pending_days']} already pending, so only {r['available_days']} available. "
+                           f"This request is short by {req['shortfall_days']} days. {cite('balance_rule')}")
+            out.append(f"- Notice: {'a request of 3 or more working days' if req['working_days'] >= 3 else 'a request of 1 to 2 working days'} "
+                       f"needs {req['notice_required_business_days']} business days' notice; you would give {req['business_days_notice']}"
+                       f"{'.' if req['notice_met'] else ', which is too short.'} {cite('notice')}")
+        else:
+            out.append(f"**{r['name']}, you have {r['available_days']} PTO days available.** Current balance is {r['balance_days']} days"
+                       f" with {r['pending_days']} days already pending approval.")
+        if r.get("days_above_carryover_cap"):
+            out.append(f"\n**Use it or lose it:** {r['days_above_carryover_cap']} days are above the 5-day carryover cap and are forfeited "
+                       f"on {fmt(r['forfeiture_date'])}. {cite('carryover')} {cite('forfeiture')}")
+        if req:
+            out.append(f"\n**Next steps**\n- Submit the request in the HR system. {cite('how_to_request')}"
+                       f"\n- Your direct manager must approve it. {cite('approval')}")
+            if any(a.get("type") == "email_draft" for a in turn.artifacts):
+                out.append("\nI've drafted an email to your manager (shown below).")
+            else:
+                out.append("\nI can draft an email to your manager if you'd like.")
+        turn.add("guardrail", rule="answer_rendered_from_tool", detail="PTO balance and notice rendered from tool output")
+        return "\n".join(x for x in out)
+
+    def _render_sensitive(self, turn: Turn) -> str:
+        parts = ["I'm sorry you're dealing with this. I can't investigate or judge what happened, and concerns like this must be "
+                 "handled by People Operations rather than informally by a manager or by me. [HR-COC-001 §6.1]",
+                 "Under the Code of Conduct you can raise it with your manager, your manager's manager, your HR Business Partner, "
+                 "the Director of People Operations or the anonymous Ethics Line. [HR-COC-001 §4.1]",
+                 "Reports are handled as confidentially as possible, and People Operations acknowledges every report within 2 business days. "
+                 "[HR-COC-001 §4.4] [HR-COC-001 §5.1]"]
+        if turn.new_pending:
+            parts.append("I've prepared a confidential Workplace Conduct ticket for People Operations (shown below). Nothing is sent "
+                         "until you press Confirm.")
+        else:
+            parts.append("If you tell me your employee ID, I can prepare a confidential ticket for People Operations for you to confirm.")
+        parts.append("If anyone is in immediate danger, please call local emergency services first.")
+        turn.add("guardrail", rule="answer_rendered_from_template", detail="sensitive-issue reply is fixed text with verified citations")
+        return "\n\n".join(parts)
+
+    async def _load_sections(self, turn: Turn, refs: set[tuple[str, str]]) -> None:
+        """Fetch the exact policy sections an answer will cite, so every citation is verifiable."""
+        for doc_id, sec in sorted(refs):
+            if f"{doc_id}:{sec}" in turn.retrieved:
+                continue
+            sr = await self._mcp_call(turn, "get_policy_section", {"doc_id": doc_id, "section": sec})
+            for r in sr.get("sections", []) if sr.get("ok") else []:
+                turn.retrieved.setdefault(f"{r['doc_id']}:{r['section']}",
+                                          {**r, "score": None, "snippet": best_snippet(r["text"], "")})
+
+    @staticmethod
+    def _fmt_date(iso: str) -> str:
+        d = date.fromisoformat(iso)
+        return f"{d.strftime('%b')} {d.day}, {d.year}"
+
+    def _render_compliance(self, turn: Turn, model_answer: str) -> str:
+        """Render the compliance verdict from the tool result so the facts and citations never depend on the model."""
+        r = turn.compliance
+        verdict = {"eligible": "You are eligible", "eligible_with_conditions": "You are eligible, with conditions",
+                   "needs_exception": "This request needs an exception",
+                   "not_eligible": "This request is not eligible under the policy"}.get(r.get("overall"), "Result")
+        d = r["dates"]
+        dest = r["destination"]["normalized"]
+        out = [f"**{verdict}.** Temporary remote work from {dest}, {self._fmt_date(d['start'])} to "
+               f"{self._fmt_date(d['end'])} ({d['days_requested']} calendar days), checked for {r['employee_name']}."]
+
+        def cites(c):
+            return " ".join(f"[{doc} §{sec}]" for doc, sec in REF_RE.findall(c.get("policy_ref", "")))
+
+        failed = [c for c in r.get("checks", []) if not c["passed"]]
+        if failed:
+            out.append("\n**What the check found**")
+            out += [f"- {c['detail']} {cites(c)}" for c in failed]
+        confirm = [c for c in r.get("checks", []) if c["passed"] and c["id"] == "role_remote_compatible"]
+        if confirm:
+            out.append("\n**Still to confirm**")
+            out += [f"- {c['detail']} {cites(c)}" for c in confirm]
+        steps = []
+        if r.get("required_reviews"):
+            steps.append("Reviews needed: " + " and ".join(r["required_reviews"]) + ".")
+        if r.get("exception_approvers"):
+            steps.append("Because this needs an exception, it must be approved by the "
+                         + " and the ".join(a.replace("Department head", "department head") for a in r["exception_approvers"]) + ".")
+        if r.get("exception_notice"):
+            steps.append(re.sub(r"\((HR-[A-Z]+-\d+ §[\d.]+)\)", r"[\1]", r["exception_notice"]))
+        if r.get("earliest_compliant_start_date"):
+            steps.append(f"The earliest start date that meets the notice rule is {self._fmt_date(r['earliest_compliant_start_date'])}.")
+        if steps:
+            out.append("\n**Next steps**")
+            out += [f"- {x}" for x in steps]
+        extras = []
+        if any(a.get("type") == "email_draft" for a in turn.artifacts):
+            extras.append("I've drafted an email to your manager (shown below).")
+        if turn.new_pending:
+            extras.append("I've prepared a ticket for you to confirm below.")
+        if not extras and r.get("overall") != "eligible":
+            extras.append("I can draft an email to your manager or prepare an HR ticket if you'd like.")
+        if extras:
+            out.append("\n" + " ".join(extras))
+        turn.add("guardrail", rule="answer_rendered_from_tool", detail="compliance verdict and citations rendered from tool output")
+        return "\n".join(out)
 
     # ------------------------------------------------------------------ explicit user confirmation
     async def confirm_action(self, action_id: str, employee_id: str | None = None) -> dict:

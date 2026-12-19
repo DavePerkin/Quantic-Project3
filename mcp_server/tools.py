@@ -83,6 +83,9 @@ def check_pto_balance(employee_id: str, start_date: str | None = None, end_date:
         "days_above_carryover_cap": max(0.0, round(rec["balance_days"] - meta["carryover_cap_days"], 2)),
         "forfeiture_date": f"{meta['pto_year']}-12-31", "notes": rec["notes"], "as_of_date": today.isoformat(),
         "source": "mock_data/pto_balances.json",
+        "policy_refs": {"how_to_request": "HR-PTO-001 §4.1", "notice": "HR-PTO-001 §4.2", "approval": "HR-PTO-001 §4.3",
+                        "balance_rule": "HR-PTO-001 §4.4", "waiting_period": "HR-PTO-001 §2.3",
+                        "carryover": "HR-PTO-001 §6.1", "forfeiture": "HR-PTO-001 §6.2"},
     }
     if start_date or end_date:
         if not (start_date and end_date):
@@ -96,9 +99,12 @@ def check_pto_balance(employee_id: str, start_date: str | None = None, end_date:
         if start <= today:
             return data.error("dates_not_in_future", f"start_date must be after today ({today.isoformat()}).")
         wd, hol = data.working_days(start, end)
+        notice_have = data.business_days_between(today, start)
+        notice_need = 5 if wd >= 3 else 2
         out["request"] = {
+            "notice_required_business_days": notice_need, "notice_met": notice_have >= notice_need,
             "start_date": start.isoformat(), "end_date": end.isoformat(), "working_days": wd,
-            "holidays_in_range": hol, "business_days_notice": data.business_days_between(today, start),
+            "holidays_in_range": hol, "business_days_notice": notice_have,
             "sufficient_balance": out["available_days"] >= wd,
             "shortfall_days": round(max(0.0, wd - out["available_days"]), 2),
             "balance_after_request": round(out["available_days"] - wd, 2),

@@ -77,7 +77,7 @@ def check_remote_work(emp: dict, start: date, end: date, destination: str, days_
     hire = date.fromisoformat(emp["hire_date"])
     months = data.full_months_between(hire, today)
     checks.append(_check("tenure", f"At least {MIN_TENURE_MONTHS} months of continuous employment",
-                         months >= MIN_TENURE_MONTHS, f"{months} months of tenure (hired {emp['hire_date']}).",
+                         months >= MIN_TENURE_MONTHS, f"{months} month{'' if months == 1 else 's'} of tenure (hired {emp['hire_date']}); 12 months are required.",
                          "HR-REMOTE-001 §4.2", "blocking"))
 
     # 3. Good standing
@@ -118,7 +118,9 @@ def check_remote_work(emp: dict, start: date, end: date, destination: str, days_
     total = days_used + days
     checks.append(_check("annual_limit", f"No more than {ANNUAL_LIMIT_DAYS} calendar days per year in total",
                          total <= ANNUAL_LIMIT_DAYS,
-                         f"{days} days requested + {days_used} already used = {total} days.",
+                         f"{days} calendar days requested"
+                         + (f" plus {days_used} already used this year = {total}" if days_used else "")
+                         + f"; the annual limit is {ANNUAL_LIMIT_DAYS} calendar days.",
                          "HR-REMOTE-001 §4.3", "exception"))
 
     # 7. Destination-specific limits

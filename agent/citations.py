@@ -7,8 +7,13 @@ STOP = set("a an the and or of to in on for is are be it this that with as at by
            "what how when which if not no yes will may must should would".split())
 
 
+def _stem(w: str) -> str:
+    return w[:-1] if len(w) > 3 and w.endswith("s") else w
+
+
 def _words(text: str) -> set[str]:
-    return {w for w in re.findall(r"[a-z0-9']+", text.lower()) if w not in STOP and len(w) > 1}
+    toks = re.findall(r"[a-z0-9]+", text.lower().replace("'", ""))
+    return {_stem(w) for w in toks if w not in STOP and (len(w) > 1 or w.isdigit())}
 
 
 def sentences(chunk_text: str) -> list[str]:
@@ -19,7 +24,7 @@ def sentences(chunk_text: str) -> list[str]:
 
 def claim_for_label(answer: str, label: str) -> str:
     """The sentence (or line) in the answer that carries the given citation label."""
-    for piece in re.split(r"(?<=[.!?])\s+|\n+", answer):
+    for piece in re.split(r"(?<=[.!?])\s+(?!\[)|\n+", answer):
         if label in piece:
             return piece
     return answer
@@ -38,3 +43,21 @@ def best_snippet(chunk_text: str, claim: str, limit: int = 300) -> str:
         snippet += " " + sents[i + 1]
     snippet = " ".join(snippet.split())
     return snippet if len(snippet) <= limit else snippet[:limit].rstrip() + "..."
+
+
+_CITE = re.compile(r"\[(HR-[A-Z]+-\d{3})\s*§\s*([^\]]+?)\]")
+
+
+def claim_for_chunk(answer: str, chunk: dict) -> str:
+    """The sentence in the answer that cites this specific chunk (matched by section, not just document)."""
+    nums = chunk.get("section_numbers", []) or []
+
+    def cited(doc: str, sec: str) -> bool:
+        sec = sec.strip()
+        return (doc == chunk["doc_id"] and (sec == chunk["section"] or sec in chunk["section"].split("-")
+                or sec in nums or any(n.startswith(sec + ".") for n in nums)))
+
+    for piece in re.split(r"(?<=[.!?])\s+(?!\[)|\n+", answer):
+        if any(cited(d, sec) for d, sec in _CITE.findall(piece)):
+            return piece
+    return answer
