@@ -1,0 +1,168 @@
+{
+  "synthetic": true,
+  "as_of": "2026-12-21",
+  "pto_year": 2026,
+  "carryover_cap_days": 5,
+  "balances": [
+    {
+      "employee_id": "E001",
+      "pto_eligible": true,
+      "accrual_days_per_month": 2.08,
+      "balance_days": 12.0,
+      "used_ytd_days": 13.0,
+      "pending_requests": [],
+      "notes": ""
+    },
+    {
+      "employee_id": "E002",
+      "pto_eligible": true,
+      "accrual_days_per_month": 1.67,
+      "balance_days": 8.5,
+      "used_ytd_days": 11.5,
+      "pending_requests": [
+        {
+          "request_id": "PTO-2026-0441",
+          "start_date": "2027-01-04",
+          "end_date": "2027-01-05",
+          "days": 2.0,
+          "status": "pending_manager_approval"
+        }
+      ],
+      "notes": ""
+    },
+    {
+      "employee_id": "E003",
+      "pto_eligible": true,
+      "accrual_days_per_month": 1.25,
+      "balance_days": 6.0,
+      "used_ytd_days": 9.0,
+      "pending_requests": [],
+      "notes": ""
+    },
+    {
+      "employee_id": "E004",
+      "pto_eligible": true,
+      "accrual_days_per_month": 2.08,
+      "balance_days": 19.5,
+      "used_ytd_days": 5.5,
+      "pending_requests": [],
+      "notes": "Balance exceeds the 5-day carryover cap; unused days above the cap are forfeited on 2026-12-31"
+    },
+    {
+      "employee_id": "E005",
+      "pto_eligible": true,
+      "accrual_days_per_month": 1.67,
+      "balance_days": 11.0,
+      "used_ytd_days": 9.0,
+      "pending_requests": [],
+      "notes": ""
+    },
+    {
+      "employee_id": "E006",
+      "pto_eligible": true,
+      "accrual_days_per_month": 1.25,
+      "balance_days": 1.25,
+      "used_ytd_days": 0.0,
+      "pending_requests": [],
+      "notes": "New hire; first accrual posted 2026-12-01"
+    },
+    {
+      "employee_id": "E007",
+      "pto_eligible": true,
+      "accrual_days_per_month": 1.67,
+      "balance_days": 9.0,
+      "used_ytd_days": 11.0,
+      "pending_requests": [],
+      "notes": ""
+    },
+    {
+      "employee_id": "E008",
+      "pto_eligible": false,
+      "accrual_days_per_month": 0,
+      "balance_days": 0,
+      "used_ytd_days": 0,
+      "pending_requests": [],
+      "notes": "Contractor: no PTO"
+    },
+    {
+      "employee_id": "E009",
+      "pto_eligible": true,
+      "accrual_days_per_month": 1.67,
+      "balance_days": 1.5,
+      "used_ytd_days": 18.5,
+      "pending_requests": [
+        {
+          "request_id": "PTO-2026-0452",
+          "start_date": "2026-12-24",
+          "end_date": "2026-12-24",
+          "days": 1.0,
+          "status": "pending_manager_approval"
+        }
+      ],
+      "notes": "Low balance"
+    },
+    {
+      "employee_id": "E010",
+      "pto_eligible": true,
+      "accrual_days_per_month": 2.08,
+      "balance_days": 14.0,
+      "used_ytd_days": 11.0,
+      "pending_requests": [],
+      "notes": ""
+    },
+    {
+      "employee_id": "E011",
+      "pto_eligible": true,
+      "accrual_days_per_month": 2.08,
+      "balance_days": 16.0,
+      "used_ytd_days": 9.0,
+      "pending_requests": [],
+      "notes": ""
+    },
+    {
+      "employee_id": "E012",
+      "pto_eligible": true,
+      "accrual_days_per_month": 2.08,
+      "balance_days": 10.0,
+      "used_ytd_days": 15.0,
+      "pending_requests": [],
+      "notes": ""
+    },
+    {
+      "employee_id": "E013",
+      "pto_eligible": true,
+      "accrual_days_per_month": 2.08,
+      "balance_days": 7.5,
+      "used_ytd_days": 17.5,
+      "pending_requests": [],
+      "notes": ""
+    },
+    {
+      "employee_id": "E014",
+      "pto_eligible": true,
+      "accrual_days_per_month": 1.67,
+      "balance_days": 5.0,
+      "used_ytd_days": 15.0,
+      "pending_requests": [],
+      "notes": ""
+    },
+    {
+      "employee_id": "E015",
+      "pto_eligible": true,
+      "accrual_days_per_month": 2.08,
+      "balance_days": 20.0,
+      "used_ytd_days": 5.0,
+      "pending_requests": [],
+      "notes": ""
+    },
+    {
+      "employee_id": "E016",
+      "pto_eligible": true,
+      "accrual_days_per_month": 0.83,
+      "balance_days": 3.0,
+      "used_ytd_days": 4.5,
+      "pending_requests": [],
+      "notes": "Part-time (20 hrs/week): accrual prorated at 50 percent"
+    }
+  ]
+}

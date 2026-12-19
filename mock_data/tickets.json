@@ -1,0 +1,52 @@
+{
+  "synthetic": true,
+  "as_of": "2026-12-21",
+  "next_ticket_number": 1006,
+  "tickets": [
+    {
+      "ticket_id": "HR-1001",
+      "employee_id": "E009",
+      "category": "PTO",
+      "status": "open",
+      "created_at": "2026-12-15",
+      "assigned_to": "E007",
+      "summary": "Question about using remaining PTO before year end"
+    },
+    {
+      "ticket_id": "HR-1002",
+      "employee_id": "E004",
+      "category": "PTO",
+      "status": "open",
+      "created_at": "2026-12-10",
+      "assigned_to": "E007",
+      "summary": "Request to extend carryover for 14.5 days of unused PTO"
+    },
+    {
+      "ticket_id": "HR-1003",
+      "employee_id": "E006",
+      "category": "Benefits",
+      "status": "open",
+      "created_at": "2026-12-17",
+      "assigned_to": "E007",
+      "summary": "New hire asking when medical coverage begins"
+    },
+    {
+      "ticket_id": "HR-1004",
+      "employee_id": "E003",
+      "category": "Equipment",
+      "status": "closed",
+      "created_at": "2026-11-02",
+      "assigned_to": "E007",
+      "summary": "Home office monitor reimbursement approved"
+    },
+    {
+      "ticket_id": "HR-1005",
+      "employee_id": "E016",
+      "category": "Benefits",
+      "status": "closed",
+      "created_at": "2026-10-21",
+      "assigned_to": "E007",
+      "summary": "Asked about medical eligibility for part-time employees"
+    }
+  ]
+}

@@ -1,0 +1,47 @@
+{
+  "synthetic": true,
+  "company": "Meridian Works (fictional)",
+  "offices": [
+    {
+      "office_id": "CHI",
+      "city": "Chicago",
+      "state": "IL",
+      "country": "US",
+      "headquarters": true
+    },
+    {
+      "office_id": "AUS",
+      "city": "Austin",
+      "state": "TX",
+      "country": "US",
+      "headquarters": false
+    },
+    {
+      "office_id": "ATL",
+      "city": "Atlanta",
+      "state": "GA",
+      "country": "US",
+      "headquarters": false
+    },
+    {
+      "office_id": "SEA",
+      "city": "Seattle",
+      "state": "WA",
+      "country": "US",
+      "headquarters": false
+    }
+  ],
+  "registered_employer_states": [
+    "IL",
+    "TX",
+    "GA",
+    "WA",
+    "CO"
+  ],
+  "pre_approved_remote_countries": [
+    "Canada",
+    "United Kingdom",
+    "Ireland"
+  ],
+  "notes": "States and countries where the company is registered to employ and run payroll. Working elsewhere needs People Operations review."
+}
