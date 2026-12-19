@@ -5,7 +5,7 @@ httpx
 openai
 python-dotenv
 # MCP
-mcp
+mcp>=2,<3
 # RAG
 chromadb
 fastembed

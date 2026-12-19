@@ -9,6 +9,7 @@ Snapshot date for all records: 2026-12-21.
 - pto_balances.json: PTO balances, accrual rates, pending requests
 - benefits.json: eligibility, enrollment status and plan elections
 - tickets.json: existing mock HR tickets; next_ticket_number is used by create_mock_hr_ticket
+- holidays.json: company holidays for 2026 and 2027 (mirrors HR-HOL-001); used to count working days
 - offices.json: office locations, states where the company is registered, pre-approved remote countries
 
 ## Assumptions the policy corpus must match
