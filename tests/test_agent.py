@@ -127,9 +127,19 @@ def test_out_of_scope_uses_no_tools():
 
 
 def test_ambiguous_request_asks_for_clarification():
-    fake = FakeChat({"intent": "remote_work_request", "clarification_question": "Which dates and where would you work from?"}, [])
+    fake = FakeChat({"intent": "remote_work_request", "missing_info": ["dates", "destination"]}, [])
     out, _ = run_agent(fake, "Can I work remotely?", employee="E002")
-    assert out["clarification"] and out["answer"].startswith("Which dates") and out["tool_calls"] == []
+    assert out["clarification"] and "What dates" in out["answer"] and "Where would you" in out["answer"]
+    assert out["tool_calls"] == []
+
+
+def test_spurious_clarification_is_dropped_when_details_are_present():
+    fake = FakeChat({"intent": "remote_work_request", "needs_employee_data": True, "missing_info": ["dates", "destination"]},
+                    [{"calls": [("check_policy_compliance", {"request_type": "temporary_remote_work", "start_date": "2027-02-01",
+                                                             "duration_days": 42, "destination": "CO"})]},
+                     {"text": "This needs an exception because 42 days exceeds the 30-day limit [HR-REMOTE-001 §4.3]."}])
+    out, _ = run_agent(fake, "Can I work from Colorado for six weeks starting February 1?", employee="E002")
+    assert not out["clarification"] and "check_policy_compliance" in tools_used(out)
 
 
 def test_sensitive_issue_is_escalated_with_restricted_tools():

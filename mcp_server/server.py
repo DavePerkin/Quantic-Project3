@@ -86,8 +86,9 @@ def check_policy_compliance(
     employee_id: EmployeeId,
     request_type: Annotated[Literal["temporary_remote_work"], Field(description="Type of request to check")],
     start_date: IsoDate,
-    end_date: IsoDate,
     destination: Annotated[str, Field(description="Two-letter US state code (e.g. CO) or a country name (e.g. Ireland)")],
+    end_date: Annotated[str | None, Field(description="Last day of the stay, YYYY-MM-DD. Give this OR duration_days")] = None,
+    duration_days: Annotated[int | None, Field(description="Length of the stay in calendar days (six weeks = 42). Give this OR end_date", ge=1)] = None,
     days_already_used_this_year: Annotated[int, Field(description="Calendar days of temporary remote work already used this year", ge=0)] = 0,
 ) -> dict:
     """Check a temporary remote work request against company rules: tenure, good standing, security
@@ -95,7 +96,7 @@ def check_policy_compliance(
     policy references, an overall result (eligible, eligible_with_conditions, needs_exception,
     not_eligible), required reviews and exception approvers. Still retrieve and cite the policy text."""
     return tools.check_policy_compliance(employee_id, request_type, start_date, end_date, destination,
-                                         days_already_used_this_year)
+                                         days_already_used_this_year, duration_days)
 
 
 @mcp.tool(annotations=MOCK_WRITE)

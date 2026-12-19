@@ -5,6 +5,8 @@ employee, bad dates) come back as {'ok': False, 'error_code': ..., 'message': ..
 recover or ask the user instead of crashing."""
 from __future__ import annotations
 
+from datetime import timedelta
+
 from mcp_server import compliance, data
 
 TICKET_CATEGORIES = ["PTO", "Benefits", "Remote Work", "Equipment", "Payroll", "Expense", "Workplace Conduct", "Other"]
@@ -123,16 +125,20 @@ def lookup_benefits_status(employee_id: str) -> dict:
             "as_of_date": today.isoformat(), "source": "mock_data/benefits.json"}
 
 
-def check_policy_compliance(employee_id: str, request_type: str, start_date: str, end_date: str,
-                            destination: str, days_already_used_this_year: int = 0) -> dict:
+def check_policy_compliance(employee_id: str, request_type: str, start_date: str, end_date: str | None,
+                            destination: str, days_already_used_this_year: int = 0,
+                            duration_days: int | None = None) -> dict:
     if request_type != "temporary_remote_work":
         return data.error("unsupported_request_type", f"Unsupported request_type '{request_type}'.",
                           supported=["temporary_remote_work"])
     emp = data.get_employee(employee_id)
     if not emp:
         return data.employee_error(employee_id)
+    if not end_date and not duration_days:
+        return data.error("missing_end", "Provide end_date or duration_days.")
     try:
-        start, end = data.parse_date(start_date, "start_date"), data.parse_date(end_date, "end_date")
+        start = data.parse_date(start_date, "start_date")
+        end = data.parse_date(end_date, "end_date") if end_date else start + timedelta(days=int(duration_days) - 1)
     except ValueError as e:
         return data.error("invalid_date", str(e))
     if end < start:

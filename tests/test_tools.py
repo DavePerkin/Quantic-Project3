@@ -128,3 +128,10 @@ def test_email_draft_is_never_sent():
     assert out["status"] == "draft_not_sent" and out["draft"]["to_name"] == "Priya Raman"
     assert "- Dates: Dec 28-30" in out["draft"]["body"] and out["draft"]["body"].endswith("Marcus Lee")
     assert tools.draft_hr_email("E002", "boss", "x")["error_code"] == "invalid_recipient"
+
+
+def test_remote_duration_days_replaces_end_date():
+    out = tools.check_policy_compliance("E002", "temporary_remote_work", "2027-02-01", None, "CO", duration_days=42)
+    assert out["dates"]["end"] == "2027-03-14" and out["dates"]["days_requested"] == 42
+    assert out["overall"] == "needs_exception"
+    assert tools.check_policy_compliance("E002", "temporary_remote_work", "2027-02-01", None, "CO")["error_code"] == "missing_end"

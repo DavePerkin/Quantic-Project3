@@ -51,10 +51,20 @@ MCP_DOWN_REPLY = ("I can't reach the HR systems right now, so I can't look up po
                   "again in a moment, or contact People Operations at people@meridianworks.example.")
 LLM_DOWN_REPLY = ("The assistant is temporarily unavailable. Please try again shortly, or contact People Operations "
                   "at people@meridianworks.example if it is urgent.")
+MISSING_INFO_QUESTIONS = {
+    "dates": "What dates are you planning (start and end)?",
+    "destination": "Where would you be working from (a US state or a country)?",
+    "expense_item": "What would you like to expense, and roughly how much is it?",
+    "benefit_type": "Which benefit are you asking about (medical, dental, vision or 401(k))?",
+}
+DATE_HINT_RE = re.compile(
+    r"\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b|\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}/\d{1,2}\b|"
+    r"\b(next|this) (week|month)\b|\btomorrow\b|\b(mon|tues|wednes|thurs|fri)day\b", re.I)
+PLACE_HINT_RE = re.compile(r"\b(?:to|in|from|at)\s+[A-Z][a-z]+")
 NEEDS_ID_REPLY = ("To look up your records I need your employee ID (for example E002). What is your ID?")
 
 DEFAULT_ROUTE = {"intent": "general_hr_other", "rag_sufficient": False, "needs_employee_data": False,
-                 "sensitive": False, "out_of_scope": False, "clarification_question": None, "search_query": None}
+                 "sensitive": False, "out_of_scope": False, "missing_info": [], "search_query": None}
 
 
 @dataclass
@@ -117,6 +127,15 @@ class HRAgent:
         except Exception:  # noqa: BLE001 - routing must never break the turn
             data = {}
         route = {**DEFAULT_ROUTE, **{k: v for k, v in data.items() if k in DEFAULT_ROUTE}}
+        # Clarify only for items on the allowed list that are really absent from the conversation.
+        text = " ".join(m["content"] for m in history if m["role"] == "user") + " " + message
+        missing = [m for m in (route["missing_info"] if isinstance(route["missing_info"], list) else [])
+                   if m in MISSING_INFO_QUESTIONS]
+        if "dates" in missing and DATE_HINT_RE.search(text):
+            missing.remove("dates")
+        if "destination" in missing and PLACE_HINT_RE.search(text):
+            missing.remove("destination")
+        route["missing_info"] = missing
         if route["sensitive"]:
             route["intent"] = "hr_case_sensitive"
         if route["out_of_scope"]:
@@ -256,9 +275,11 @@ class HRAgent:
             return self._finish(turn, route, OUT_OF_SCOPE_REPLY, refused=True)
         if route["intent"] == "chitchat":
             return self._finish(turn, route, CHITCHAT_REPLY)
-        if route["clarification_question"] and not route["sensitive"]:
-            turn.add("clarification", question=route["clarification_question"])
-            return self._finish(turn, route, route["clarification_question"], clarification=True)
+        if route["missing_info"] and not route["sensitive"]:
+            question = "To help with that I need a bit more detail. " + " ".join(
+                MISSING_INFO_QUESTIONS[m] for m in route["missing_info"])
+            turn.add("clarification", question=question, missing=route["missing_info"])
+            return self._finish(turn, route, question, clarification=True)
         if route["needs_employee_data"] and not turn.allowed_ids and not route["sensitive"]:
             turn.add("clarification", question=NEEDS_ID_REPLY, reason="missing employee ID")
             return self._finish(turn, route, NEEDS_ID_REPLY, clarification=True)
