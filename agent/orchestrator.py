@@ -88,6 +88,11 @@ class Turn:
                            "t_ms": round((time.time() - self.started) * 1000), **fields})
 
 
+def _next_occurrence(today, month: int, day: int):
+    candidate = today.replace(month=month, day=day)
+    return candidate if candidate > today else candidate.replace(year=today.year + 1)
+
+
 class HRAgent:
     def __init__(self, mcp: MCPClient, chat_fn=None):
         self.mcp = mcp
@@ -107,7 +112,8 @@ class HRAgent:
                 f"{(d - timedelta(days=d.weekday())).isoformat()} to Friday "
                 f"{(d - timedelta(days=d.weekday()) + timedelta(days=4)).isoformat()}. Next week is Monday "
                 f"{next_monday.isoformat()} to Friday {(next_monday + timedelta(days=4)).isoformat()}. "
-                "Always pass dates to tools as YYYY-MM-DD.")
+                "Always pass dates to tools as YYYY-MM-DD. When the user gives a date without a year, use the next "
+                f"occurrence on or after today (for example 'February 1' means {_next_occurrence(d, 2, 1).isoformat()}).")
 
     @staticmethod
     def _identity_block(signed_in: str | None) -> str:

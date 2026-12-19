@@ -210,3 +210,8 @@ def test_compliance_policy_sections_become_citable():
                      {"text": "The annual limit is 30 calendar days [HR-REMOTE-001 §4.3], so you need an exception."}])
     out, _ = run_agent(fake, "Can I work from Colorado for six weeks starting February 1?", employee="E002")
     assert any(c["doc_id"] == "HR-REMOTE-001" and "4.3" in c["section"] for c in out["citations"]), out["unverified_citations"]
+
+
+def test_date_block_resolves_yearless_dates_forward():
+    from agent.orchestrator import HRAgent
+    assert "'February 1' means 2027-02-01" in HRAgent._date_block()

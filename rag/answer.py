@@ -44,6 +44,8 @@ def extract_citations(answer: str, retrieved: list[dict]) -> tuple[list[dict], l
                       (c["section"] == section or section in c["section"].split("-")
                        or section in c.get("section_numbers", []))), None)
         if match:
+            if any(v["doc_id"] == match["doc_id"] and v["section"] == match["section"] for v in verified):
+                continue
             verified.append({"doc_id": doc_id, "title": match["title"], "section": match["section"],
                              "section_title": match["section_title"], "snippet": match["snippet"],
                              "score": match["score"]})
