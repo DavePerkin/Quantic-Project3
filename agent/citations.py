@@ -57,7 +57,9 @@ def claim_for_chunk(answer: str, chunk: dict) -> str:
         return (doc == chunk["doc_id"] and (sec == chunk["section"] or sec in chunk["section"].split("-")
                 or sec in nums or any(n.startswith(sec + ".") for n in nums)))
 
-    for piece in re.split(r"(?<=[.!?])\s+(?!\[)|\n+", answer):
-        if any(cited(d, sec) for d, sec in _CITE.findall(piece)):
-            return piece
+    for line in answer.split("\n"):  # one claim per line in rendered answers; long model paragraphs fall back to sentences
+        pieces = [line] if len(line) <= 320 else re.split(r"(?<=[.!?])\s+(?!\[)", line)
+        for piece in pieces:
+            if any(cited(d, sec) for d, sec in _CITE.findall(piece)):
+                return piece
     return answer

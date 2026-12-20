@@ -65,6 +65,9 @@ MISSING_INFO_QUESTIONS = {
 DATE_HINT_RE = re.compile(
     r"\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b|\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}/\d{1,2}\b|"
     r"\b(next|this) (week|month)\b|\btomorrow\b|\b(mon|tues|wednes|thurs|fri)day\b", re.I)
+BENEFIT_HINT_RE = re.compile(r"\b(medical|health|dental|vision|401\s*\(?k\)?|retirement|insurance|benefits?|enroll\w*|coverage|plan)\b", re.I)
+EXPENSE_HINT_RE = re.compile(r"\b(laptop|computer|monitor|meal|lunch|dinner|travel|flight|hotel|mileage|phone|internet|home office|desk|chair|"
+                             r"equipment|software|conference|training|course|gift|receipt|expense\w*|reimburse\w*|\$\s?\d+)\b", re.I)
 PLACE_HINT_RE = re.compile(r"\b(?:to|in|from|at)\s+[A-Z][a-z]+")
 NEEDS_ID_REPLY = ("To look up your records I need your employee ID (for example E002). What is your ID?")
 
@@ -148,6 +151,10 @@ class HRAgent:
             missing.remove("dates")
         if "destination" in missing and PLACE_HINT_RE.search(text):
             missing.remove("destination")
+        if "benefit_type" in missing and BENEFIT_HINT_RE.search(text):
+            missing.remove("benefit_type")
+        if "expense_item" in missing and EXPENSE_HINT_RE.search(text):
+            missing.remove("expense_item")
         route["missing_info"] = missing
         if route["sensitive"]:
             route["intent"] = "hr_case_sensitive"

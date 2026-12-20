@@ -268,3 +268,27 @@ def test_sensitive_reply_is_templated_cited_and_ticket_is_prepared_not_created()
     assert out["pending_actions"] and out["pending_actions"][0]["preview"]["category"] == "Workplace Conduct"
     assert not out["unverified_citations"] and {c["section"] for c in out["citations"]} >= {"6.1-6.3", "4.1-4.2"}
     assert out["escalation"]
+
+
+def test_balance_snippet_uses_whole_bullet_line():
+    fake = FakeChat({"intent": "pto_request", "needs_employee_data": True},
+                    [{"calls": [("check_pto_balance", {"start_date": "2027-02-08", "end_date": "2027-02-10"})]}, {"text": "x"}])
+    out, _ = run_agent(fake, "PTO Feb 8-10?", employee="E002")
+    snippet = next(c["snippet"] for c in out["citations"] if c["section"].startswith("4.4"))
+    assert "balance" in snippet.lower() and "Partial" not in snippet, snippet
+
+
+def test_benefit_and_expense_clarifications_are_dropped_when_the_message_names_them():
+    fake = FakeChat({"intent": "benefits_question", "needs_employee_data": True, "missing_info": ["benefit_type"]},
+                    [{"calls": [("lookup_benefits_status", {})]}, {"text": "You have a medical plan."}])
+    out, _ = run_agent(fake, "what medical benefits do I have?", employee="E002")
+    assert not out["clarification"] and "lookup_benefits_status" in tools_used(out)
+    fake = FakeChat({"intent": "expense_question", "missing_info": ["expense_item"]}, [{"text": "Laptops are not reimbursable."}])
+    out, _ = run_agent(fake, "Do I get reimbursed for a new laptop?", employee="E002")
+    assert not out["clarification"]
+
+
+def test_benefit_clarification_still_asked_when_nothing_is_named():
+    fake = FakeChat({"intent": "benefits_question", "needs_employee_data": True, "missing_info": ["benefit_type"]}, [])
+    out, _ = run_agent(fake, "tell me about my stuff", employee="E002")
+    assert out["clarification"]

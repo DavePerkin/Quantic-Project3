@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Meridian Works HR Assistant</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>
+  <div class="brand"><span class="logo">M</span><div><h1>Meridian Works HR Assistant</h1>
+    <p>Policy answers with citations, plus mock HR actions. Demo data only.</p></div></div>
+  <div class="controls">
+    <label for="employee">Signed in as</label>
+    <select id="employee"><option value="">Not signed in</option></select>
+    <span id="status" class="chip chip-wait" title="Checking service health">checking…</span>
+  </div>
+</header>
+
+<div id="banner" class="banner" hidden>
+  This free-tier server sleeps when idle, so the first request after a pause can take 30–60 seconds. Waking it up now…
+</div>
+
+<main>
+  <aside>
+    <h2>Try these</h2>
+    <button class="example" disabled data-emp="E002" data-q="Can I work from Colorado for six weeks starting February 1?">Remote work from Colorado (as Marcus Lee)</button>
+    <button class="example" disabled data-emp="E002" data-q="How much notice do I need to request 3 days of PTO, and do I have enough balance for Feb 8-10?">PTO notice and balance (as Marcus Lee)</button>
+    <button class="example" disabled data-emp="E006" data-q="Can I work from Texas from March 1 to March 5?">Remote work as a new hire (Jordan Blake)</button>
+    <button class="example" disabled data-emp="E009" data-q="My manager keeps making comments about my accent and I don't know what to do">Sensitive issue (Nora Kim)</button>
+    <button class="example" disabled data-emp="E002" data-q="Do I get reimbursed for a new laptop?">Policy question</button>
+    <button class="example" disabled data-emp="" data-q="How many PTO days do I have left?">Needs sign-in (not signed in)</button>
+    <button class="example" disabled data-emp="E002" data-q="What's the best pizza place nearby?">Out of scope</button>
+    <h2>MCP tools</h2>
+    <ul id="tools" class="toollist"><li>loading…</li></ul>
+  </aside>
+
+  <section id="chat">
+    <div id="log" aria-live="polite">
+      <div class="msg bot"><div class="bubble">Hi! Pick who you are signed in as, then ask about PTO, remote work, benefits, expenses, onboarding or leave. Answers cite the policy section they come from.</div></div>
+    </div>
+    <form id="form" autocomplete="off">
+      <input id="input" type="text" maxlength="2000" placeholder="Ask an HR question…" aria-label="Message">
+      <button id="send" type="submit">Send</button>
+    </form>
+  </section>
+</main>
+<script src="/static/app.js"></script>
+</body>
+</html>
