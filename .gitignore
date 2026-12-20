@@ -16,3 +16,4 @@ chroma_db/
 # OS / editor
 .vscode/
 .idea/
+'n.cache/'nchroma_db/

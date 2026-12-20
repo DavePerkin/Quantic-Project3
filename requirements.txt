@@ -1,15 +1,11 @@
-# Core app
-fastapi
-uvicorn[standard]
-httpx
-openai
-python-dotenv
-# MCP
-mcp>=2,<3
-# RAG
-chromadb
-fastembed
-pypdf
-beautifulsoup4
-# Tests
-pytest
+# Runtime dependencies (pinned to the versions the test suite was run with)
+fastapi==0.168.3
+uvicorn[standard]==0.54.0
+httpx==0.29.0
+openai==3.74.1
+python-dotenv==1.2.3
+mcp==2.3.0
+chromadb==1.5.9
+fastembed==0.10.0
+pypdf==6.17.0
+beautifulsoup4==4.15.0

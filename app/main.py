@@ -27,7 +27,7 @@ from agent.mcp_client import MCPClient
 from agent.orchestrator import HRAgent
 from mcp_server import data
 from rag import config
-from rag.index import ensure_index, index_ready, list_documents, search
+from rag.index import ensure_index, index_files_present, list_documents
 
 log = logging.getLogger("hr-assistant")
 STATIC = Path(__file__).parent / "static"
@@ -99,9 +99,8 @@ def create_app(chat_fn=None, rate_limit_per_minute: int | None = None) -> FastAP
         app.state.sem = asyncio.Semaphore(MAX_CONCURRENT_TURNS)
         app.state.mcp_error = None
         t0 = time.time()
-        await asyncio.to_thread(ensure_index)               # build the vector index on first boot if it is missing
-        await asyncio.to_thread(search, "warm up", 1)       # load the embedding model now, not on the first user request
-        app.state.warmup_ms = round((time.time() - t0) * 1000)
+        if not index_files_present():
+            await asyncio.to_thread(ensure_index)               # normally a no-op: the index is built at deploy time
         mcp = MCPClient()
         app.state.mcp = mcp
         try:
@@ -110,7 +109,12 @@ def create_app(chat_fn=None, rate_limit_per_minute: int | None = None) -> FastAP
             app.state.mcp_error = f"{type(e).__name__}: {e}"
             log.error("MCP connection failed at startup: %s", app.state.mcp_error)
         app.state.agent = HRAgent(mcp, chat_fn=chat_fn)
-        log.info("ready in %s ms (index warm-up %s ms)", round((time.time() - app.state.started) * 1000), app.state.warmup_ms)
+        # Load the embedding model inside the MCP server now (it lives only there), so the first user is not the one waiting.
+        if not app.state.mcp_error:
+            w0 = time.time()
+            await mcp.call_tool("search_policy_documents", {"query": "warm up", "top_k": 1})
+            app.state.warmup_ms = round((time.time() - w0) * 1000)
+        log.info("ready in %s ms (MCP warm-up %s ms)", round((time.time() - app.state.started) * 1000), getattr(app.state, "warmup_ms", None))
         try:
             yield
         finally:
@@ -145,7 +149,7 @@ def create_app(chat_fn=None, rate_limit_per_minute: int | None = None) -> FastAP
                 mcp_ok = await mcp.ping()
             except Exception as e:  # noqa: BLE001
                 app.state.mcp_error = f"{type(e).__name__}: {e}"
-        ready = index_ready()
+        ready = index_files_present() and mcp_ok
         docs = list_documents() if ready else []
         body = {
             "status": "ok" if (mcp_ok and ready) else "degraded", "version": VERSION,

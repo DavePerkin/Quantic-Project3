@@ -1,0 +1,27 @@
+# Render Blueprint: one free web service. The MCP server runs as a child process of the web app (stdio).
+services:
+  - type: web
+    name: meridian-hr-assistant
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt && python scripts/build_index.py
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    autoDeployTrigger: "off"          # deploys are triggered by GitHub Actions only after the tests pass
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.8
+      - key: LLM_API_KEY
+        sync: false                    # you paste this in the Render dashboard; it is never stored in git
+      - key: LLM_BASE_URL
+        value: https://openrouter.ai/api/v1
+      - key: LLM_MODEL
+        value: meta-llama/llama-3.3-70b-instruct
+      - key: FASTEMBED_CACHE_PATH      # keep the embedding model next to the code so it survives from build to run
+        value: ./.cache/fastembed
+      - key: EMBED_THREADS
+        value: "1"
+      - key: MALLOC_ARENA_MAX          # lower memory use on the 512 MB free tier
+        value: "2"
+      - key: RATE_LIMIT_PER_MIN
+        value: "30"

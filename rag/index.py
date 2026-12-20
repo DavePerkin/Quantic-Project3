@@ -4,8 +4,6 @@ from __future__ import annotations
 from functools import lru_cache
 from pathlib import Path
 
-import chromadb
-
 from rag.chunking import Chunk, load_chunks, load_corpus, save_chunks
 from rag.config import CHROMA_DIR, COLLECTION, CORPUS_DIR, TOP_K
 from rag.embeddings import embed_documents, embed_query
@@ -14,6 +12,8 @@ CHUNKS_FILE = CHROMA_DIR / "chunks.jsonl"
 
 
 def _client():
+    import chromadb  # imported lazily: the web process never needs it, only the index builder and the MCP server do
+
     CHROMA_DIR.mkdir(parents=True, exist_ok=True)
     return chromadb.PersistentClient(path=str(CHROMA_DIR))
 
@@ -61,9 +61,14 @@ def index_ready() -> bool:
         return False
 
 
+def index_files_present() -> bool:
+    """Cheap check (no Chroma import) used by the web process and /health."""
+    return CHUNKS_FILE.exists() and (CHROMA_DIR / "chroma.sqlite3").exists()
+
+
 def ensure_index() -> None:
     """Build the index if it does not exist yet (used on first start, e.g. after a deploy)."""
-    if not index_ready():
+    if not index_files_present() or not index_ready():
         build_index()
 
 

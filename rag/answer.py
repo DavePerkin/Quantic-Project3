@@ -31,6 +31,17 @@ def format_context(chunks: list[dict]) -> str:
     return "\n\n---\n\n".join(blocks)
 
 
+_MULTI_CITE_RE = re.compile(r"\[((?:HR-[A-Z]+-\d{3}\s*§\s*[^\];\[]+?)(?:\s*[;,]\s*HR-[A-Z]+-\d{3}\s*§\s*[^\];\[]+?)+)\]")
+
+
+def split_combined_citations(answer: str) -> str:
+    """Rewrite "[A §1; B §2]" as "[A §1] [B §2]" so each source is verified on its own."""
+    def fix(m):
+        parts = re.split(r"\s*[;,]\s*(?=HR-[A-Z]+-\d{3})", m.group(1))
+        return " ".join(f"[{x.strip()}]" for x in parts)
+    return _MULTI_CITE_RE.sub(fix, answer)
+
+
 def extract_citations(answer: str, retrieved: list[dict]) -> tuple[list[dict], list[str]]:
     """Match citations in the answer to retrieved chunks. Returns (verified, unverified labels)."""
     verified, unverified, seen = [], [], set()
@@ -42,7 +53,8 @@ def extract_citations(answer: str, retrieved: list[dict]) -> tuple[list[dict], l
         seen.add(label)
         match = next((c for c in retrieved if c["doc_id"] == doc_id and
                       (c["section"] == section or section in c["section"].split("-")
-                       or section in c.get("section_numbers", []))), None)
+                       or section in c.get("section_numbers", [])
+                       or any(n.startswith(section + ".") for n in c.get("section_numbers", [])))), None)
         if match:
             if any(v["doc_id"] == match["doc_id"] and v["section"] == match["section"] for v in verified):
                 continue

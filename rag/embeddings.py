@@ -1,6 +1,8 @@
 """Local embeddings via fastembed (ONNX runtime, CPU). No API key and no PyTorch required."""
 from __future__ import annotations
 
+import os
+
 from rag.config import EMBED_MODEL
 
 _model = None
@@ -11,7 +13,8 @@ def _get_model():
     if _model is None:
         from fastembed import TextEmbedding
 
-        _model = TextEmbedding(model_name=EMBED_MODEL)
+        # One thread is plenty for single short queries and keeps memory low on small (512 MB) hosts.
+        _model = TextEmbedding(model_name=EMBED_MODEL, threads=int(os.getenv("EMBED_THREADS", "1")))
     return _model
 
 
