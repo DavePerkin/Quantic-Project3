@@ -78,3 +78,10 @@ def test_rate_limit_returns_429():
     with make_client(rate_limit_per_minute=2) as c:
         codes = [c.post("/chat", json={"message": "What's the best pizza place nearby?"}).status_code for _ in range(3)]
         assert codes[-1] == 429 and codes[0] == 200
+
+
+def test_json_responses_declare_utf8():
+    with make_client() as c:
+        assert "charset=utf-8" in c.get("/health").headers["content-type"]
+        r = c.post("/chat", json={"message": "PTO notice and balance for Feb 8-10?", "employee_id": "E002"})
+        assert "charset=utf-8" in r.headers["content-type"] and "§" in r.text

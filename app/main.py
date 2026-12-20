@@ -35,6 +35,11 @@ VERSION = "1.0.0"
 MAX_CONCURRENT_TURNS = 4
 
 
+class UTF8JSONResponse(JSONResponse):
+    """Declare the charset so clients that default to Latin-1 (Windows PowerShell) still show characters like § correctly."""
+    media_type = "application/json; charset=utf-8"
+
+
 class ChatMessage(BaseModel):
     role: str = Field(pattern="^(user|assistant)$")
     content: str = Field(max_length=4000)
@@ -120,7 +125,8 @@ def create_app(chat_fn=None, rate_limit_per_minute: int | None = None) -> FastAP
         finally:
             await mcp.__aexit__(None, None, None)
 
-    app = FastAPI(title="Meridian Works HR Assistant", version=VERSION, lifespan=lifespan)
+    app = FastAPI(title="Meridian Works HR Assistant", version=VERSION, lifespan=lifespan,
+                  default_response_class=UTF8JSONResponse)
 
     def client_key(request: Request) -> str:
         fwd = request.headers.get("x-forwarded-for", "")
@@ -160,7 +166,7 @@ def create_app(chat_fn=None, rate_limit_per_minute: int | None = None) -> FastAP
             "llm": {"configured": bool(config.LLM_API_KEY), "model": config.LLM_MODEL},
             "demo_date": data.today().isoformat(),
         }
-        return JSONResponse(body, status_code=200 if body["status"] == "ok" else 503)
+        return UTF8JSONResponse(body, status_code=200 if body["status"] == "ok" else 503)
 
     @app.get("/tools")
     async def tools():
