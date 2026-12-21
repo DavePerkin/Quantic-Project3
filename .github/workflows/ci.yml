@@ -67,4 +67,4 @@ jobs:
         run: |
           if [ -z "$RENDER_APP_URL" ]; then echo "RENDER_APP_URL is not set; skipping check."; exit 0; fi
           sleep 60
-          python scripts/wait_for_health.py "$RENDER_APP_URL" --timeout 480
+          python scripts/wait_for_health.py "$RENDER_APP_URL" --timeout 600 --expect-commit "${{ github.sha }}"

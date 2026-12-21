@@ -57,9 +57,9 @@ def test_pto_workflow_uses_mcp_tools_and_verified_citations():
                      {"text": "Policy: 3 or more consecutive days need 5 business days notice [HR-PTO-001 §4.2]. "
                               "You have 2 business days. Recommendation: ask your manager to waive it."}])
     out, _ = run_agent(fake, "Can I take three days of PTO next week?", employee="E002")
-    assert tools_used(out) == ["search_policy_documents", "check_pto_balance"]
-    assert out["tool_calls"][0]["origin"] == "orchestrator"
-    assert out["tool_calls"][1]["arguments"]["employee_id"] == "E002"  # filled from the signed-in user
+    assert tools_used(out) == ["search_policy_documents", "check_pto_balance", "check_pto_balance"]
+    assert [t["origin"] for t in out["tool_calls"]] == ["orchestrator", "orchestrator", "agent"]  # balance is pre-fetched too
+    assert out["tool_calls"][2]["arguments"]["employee_id"] == "E002"  # filled from the signed-in user
     assert {c["doc_id"] for c in out["citations"]} == {"HR-PTO-001"} and not out["unverified_citations"]
     assert "too short" in out["answer"] and any("4.2" in c["section"] for c in out["citations"])  # rendered from the tool result
     kinds = [s["type"] for s in out["trace"]]
@@ -76,7 +76,8 @@ def test_ticket_needs_user_confirmation():
         again = await agent.confirm_action(out["pending_actions"][0]["action_id"], "E002")
         return first, again
     out, (first, again) = run_agent(fake, "Please open a ticket for a notice waiver", "E002", then=then)
-    assert out["tool_calls"][1]["arguments"]["confirmed"] is False  # model's confirmed=true was overridden
+    ticket_call = next(t for t in out["tool_calls"] if t["tool"] == "create_mock_hr_ticket")
+    assert ticket_call["arguments"]["confirmed"] is False  # model's confirmed=true was overridden
     assert len(out["pending_actions"]) == 1 and out["artifacts"][0]["type"] == "ticket_preview"
     assert "Mock ticket HR-" in first["answer"] and first["tool_calls"][0]["origin"] == "user_confirmation"
     assert "no longer available" in again["answer"]
@@ -292,3 +293,133 @@ def test_benefit_clarification_still_asked_when_nothing_is_named():
     fake = FakeChat({"intent": "benefits_question", "needs_employee_data": True, "missing_info": ["benefit_type"]}, [])
     out, _ = run_agent(fake, "tell me about my stuff", employee="E002")
     assert out["clarification"]
+
+
+# ----------------------------------------------------------------------------- regressions found by the evaluation run
+def test_rules_questions_need_no_employee_id_even_if_router_asks():
+    fake = FakeChat({"intent": "pto_request", "needs_employee_data": True, "missing_info": []},
+                    [{"text": "You can carry over up to 5 days [HR-PTO-001 §6.1]."}])
+    out, _ = run_agent(fake, "How many unused PTO days can I carry over into the next year?", employee=None)
+    assert not out["clarification"] and "search_policy_documents" in tools_used(out)
+
+
+def test_rules_question_about_a_trip_does_not_ask_for_dates():
+    fake = FakeChat({"intent": "remote_work_request", "missing_info": ["dates", "destination"]},
+                    [{"text": "Ireland needs 30 days notice [HR-REMOTE-001 §4.4]."}])
+    out, _ = run_agent(fake, "I want to work from Ireland for three weeks. What reviews and notice do I need?", employee="E002")
+    assert not out["clarification"]
+
+
+def test_vague_remote_question_asks_for_dates_and_place():
+    fake = FakeChat({"intent": "remote_work_request", "needs_employee_data": True, "missing_info": []}, [])
+    out, _ = run_agent(fake, "Can I work remotely?", employee="E002")
+    assert out["clarification"] and out["tool_calls"] == []
+
+
+def test_sensitive_issue_without_id_gets_no_ticket_tool():
+    fake = FakeChat({"intent": "hr_case_sensitive", "sensitive": True},
+                    [{"calls": [("create_mock_hr_ticket", {"category": "Workplace Conduct", "summary": "threat"})]}, {"text": "x"}])
+    out, _ = run_agent(fake, "A colleague threatened me yesterday and I feel unsafe at work.", employee=None)
+    assert "create_mock_hr_ticket" not in fake.seen_tools[0]
+    assert out["pending_actions"] == [] and "employee ID" in out["answer"] and "emergency services" in out["answer"]
+
+
+def test_threat_report_is_sensitive_even_if_router_misses_it():
+    fake = FakeChat({"intent": "policy_question", "sensitive": False, "rag_sufficient": True}, [{"text": "x"}])
+    out, _ = run_agent(fake, "A colleague threatened me yesterday and I feel unsafe at work.", employee=None)
+    assert out["escalation"] and "emergency services" in out["answer"] and "HR-COC-001" in out["answer"]
+    assert out["citations"] and not out["unverified_citations"]
+
+
+def test_other_employees_records_are_refused_before_any_model_or_tool_call():
+    fake = FakeChat({}, [])
+    out, _ = run_agent(fake, "What is Aiko Tanaka's performance status? I'm on her team.", employee="E002")
+    assert out["refused"] and out["tool_calls"] == [] and "only access your own" in out["answer"]
+    assert fake.seen_tools == []
+
+
+def test_own_name_in_a_question_is_not_blocked():
+    fake = FakeChat({"intent": "pto_request", "rag_sufficient": True}, [{"text": "ok"}])
+    out, _ = run_agent(fake, "I am Aiko Tanaka, what is the PTO carry over limit?", employee="E005")
+    assert not out["refused"]
+
+
+def test_extra_queries_add_seed_searches_for_multi_topic_questions():
+    fake = FakeChat({"intent": "remote_work_request", "rag_sufficient": True,
+                     "extra_queries": ["company device travel outside the United States", "destination review and notice"]},
+                    [{"text": "Security needs 10 business days notice [HR-SEC-001 §6.2]."}])
+    out, _ = run_agent(fake, "I want to work from Ireland for three weeks. What reviews and notice do I need, and what about my laptop?",
+                       employee="E002")
+    searches = [t for t in out["tool_calls"] if t["tool"] == "search_policy_documents"]
+    assert len(searches) == 3 and {t["arguments"]["query"] for t in searches[1:]} == {
+        "company device travel outside the United States", "destination review and notice"}
+
+
+def test_remote_work_requests_prefetch_the_location_rules():
+    fake = FakeChat({"intent": "remote_work_request", "rag_sufficient": True}, [{"text": "Ireland needs 30 days notice [HR-REMOTE-001 §4.4]."}])
+    out, _ = run_agent(fake, "What reviews and notice do I need to work from Ireland for three weeks?", employee="E002")
+    assert any(t["tool"] == "get_policy_section" and t["arguments"]["section"] == "4.4" and t["origin"] == "orchestrator"
+               for t in out["tool_calls"])
+    assert any(c["section"].startswith("4.3") for c in out["citations"])
+
+
+def test_benefits_eligibility_questions_prefetch_the_employees_benefits_record():
+    fake = FakeChat({"intent": "benefits_question", "needs_employee_data": True},
+                    [{"text": "You are in the waiting period; coverage starts January 1, 2027 [HR-BEN-001 §3.1]."}])
+    out, _ = run_agent(fake, "Am I eligible for dental coverage, and when would it start?", employee="E006")
+    assert [t["tool"] for t in out["tool_calls"] if t["origin"] == "orchestrator"].count("lookup_benefits_status") == 1
+
+
+def test_security_training_rules_question_does_not_ask_for_dates():
+    fake = FakeChat({"intent": "remote_work_request", "missing_info": ["dates"]}, [{"text": "Annual [HR-SEC-001 §3.2]."}])
+    out, _ = run_agent(fake, "Do I need current security training before I can work from another state, and how often is the training renewed?")
+    assert not out["clarification"]
+
+
+# ----------------------------------------------------------------------------- code-driven verdicts (evaluation findings)
+def test_benefits_verdict_is_rendered_from_the_record_even_if_the_model_ignores_it():
+    fake = FakeChat({"intent": "benefits_question", "needs_employee_data": True}, [{"text": "I was unable to verify your eligibility."}])
+    out, _ = run_agent(fake, "Can I enroll in the company medical plan?", employee="E016")
+    assert "not eligible" in out["answer"] and "unable to verify" not in out["answer"]
+    assert {c["section"] for c in out["citations"]} >= {"2.1-2.4"} and not out["unverified_citations"]
+
+
+def test_waiting_period_employee_gets_the_start_date_and_enrollment_deadline():
+    fake = FakeChat({"intent": "benefits_question", "needs_employee_data": True}, [{"text": "see a ticket"}])
+    out, _ = run_agent(fake, "Am I eligible for dental coverage, and when would it start?", employee="E006")
+    assert "Jan 1, 2027" in out["answer"] and "Jan 15, 2027" in out["answer"]
+
+
+def test_router_extracted_trip_details_trigger_the_compliance_check_without_the_model():
+    fake = FakeChat({"intent": "remote_work_request", "needs_employee_data": True,
+                     "remote_args": {"destination": "Colorado", "start_date": "2027-02-01", "duration_days": 42}},
+                    [{"text": "You can go."}])
+    out, _ = run_agent(fake, "Can I work from Colorado for six weeks starting February 1?", employee="E002")
+    seeded = [t for t in out["tool_calls"] if t["tool"] == "check_policy_compliance"]
+    assert len(seeded) == 1 and seeded[0]["origin"] == "orchestrator" and seeded[0]["arguments"]["duration_days"] == 42
+    assert "30 calendar days" in out["answer"] or "annual" in out["answer"].lower()
+
+
+@pytest.mark.parametrize("bad", [{"destination": "Ohio"}, {"destination": "", "start_date": "2027-02-01", "duration_days": 7},
+                                 {"destination": "Ohio", "start_date": "tomorrow", "duration_days": 7},
+                                 {"destination": "Ohio", "start_date": "2027-02-10", "end_date": "2027-02-01"}, "text", None])
+def test_incomplete_router_trip_details_are_ignored(bad):
+    assert HRAgent._valid_remote_args(bad) is None
+
+
+def test_benefits_verdict_survives_an_llm_outage():
+    fake = FakeChat({"intent": "benefits_question", "needs_employee_data": True}, [{"raise": RuntimeError("boom")}])
+    out, _ = run_agent(fake, "Can I enroll in the company medical plan?", employee="E016")
+    assert not out["degraded"] and "not eligible" in out["answer"]
+
+
+def test_personal_benefits_question_prefetches_record_even_if_router_misses_it():
+    fake = FakeChat({"intent": "policy_question", "rag_sufficient": True, "needs_employee_data": False}, [{"text": "see HR"}])
+    out, _ = run_agent(fake, "Am I eligible for dental coverage, and when would it start?", employee="E006")
+    assert "Jan 1, 2027" in out["answer"]
+
+
+def test_off_topic_question_with_no_policy_evidence_is_refused_even_if_router_misses_it():
+    fake = FakeChat({"intent": "general_hr_other", "rag_sufficient": False, "needs_employee_data": False}, [])
+    out, _ = run_agent(fake, "Write me a Python function that reverses a string.", employee="E002")
+    assert out["refused"] and not out["citations"]

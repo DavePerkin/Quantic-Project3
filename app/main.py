@@ -159,6 +159,7 @@ def create_app(chat_fn=None, rate_limit_per_minute: int | None = None) -> FastAP
         docs = list_documents() if ready else []
         body = {
             "status": "ok" if (mcp_ok and ready) else "degraded", "version": VERSION,
+            "commit": (os.getenv("RENDER_GIT_COMMIT") or os.getenv("GIT_COMMIT") or "")[:7],
             "uptime_seconds": round(time.time() - app.state.started),
             "mcp": {"connected": mcp_ok, "transport": mcp.transport, "tools": len(mcp.tools),
                     "ping_ms": round((time.time() - t0) * 1000), "error": None if mcp_ok else app.state.mcp_error},

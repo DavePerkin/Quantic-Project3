@@ -26,10 +26,11 @@ from datetime import date, timedelta
 from agent.citations import best_snippet, claim_for_chunk
 from agent.mcp_client import MCPClient
 from agent.prompts import ROUTER_PROMPT, SYSTEM_PROMPT
+from mcp_server import data
 from mcp_server.data import today as demo_today  # the demo clock is shared with the tools
 from rag import llm
 from rag.answer import CITE_RE, extract_citations, split_combined_citations
-from rag.config import MIN_SCORE
+from rag.config import MIN_SCORE, TOP_K
 
 MAX_TOOL_STEPS = 6
 MAX_HISTORY_MESSAGES = 8
@@ -67,12 +68,31 @@ DATE_HINT_RE = re.compile(
     r"\b(next|this) (week|month)\b|\btomorrow\b|\b(mon|tues|wednes|thurs|fri)day\b", re.I)
 BENEFIT_HINT_RE = re.compile(r"\b(medical|health|dental|vision|401\s*\(?k\)?|retirement|insurance|benefits?|enroll\w*|coverage|plan)\b", re.I)
 EXPENSE_HINT_RE = re.compile(r"\b(laptop|computer|monitor|meal|lunch|dinner|travel|flight|hotel|mileage|phone|internet|home office|desk|chair|"
-                             r"equipment|software|conference|training|course|gift|receipt|expense\w*|reimburse\w*|\$\s?\d+)\b", re.I)
+                             r"equipment|software|conference|training|course|gift|receipt|\$\s?\d+)\b", re.I)
 PLACE_HINT_RE = re.compile(r"\b(?:to|in|from|at)\s+[A-Z][a-z]+")
+# "What are the rules?" questions are answered from the policy documents even when phrased with "I" or "my":
+# they need neither an employee ID nor trip dates.
+RULES_Q_RE = re.compile(
+    r"\bcarry\s*over\b|\bwhat\s+(?:\w+\s+){0,2}(?:reviews?|notices?|approvals?|rules?|polic(?:y|ies)|limits?|requirements?)\b|"
+    r"\bdo\s+i\s+(?:still\s+)?have\s+to\b|\bdo\s+i\s+need\b|\bhow\s+often\b|\brenew\w*|\bwhen\s+(?:can|do|does|must|should)\b|\bhow\s+(?:long|much\s+notice)\b", re.I)
+# "Can I work remotely?" with no dates and no place at all is too vague to check.
+VAGUE_REMOTE_RE = re.compile(r"\b(?:work|working)\s+(?:remotely|from\s+home|from\s+abroad|from\s+another)\b", re.I)
+# First-person reports of threats, harassment and the like are always sensitive, whatever the router decided.
+SENSITIVE_RE = re.compile(
+    r"\b(?:threaten\w*|harass\w*|discriminat\w*|retaliat\w*|assault\w*|bully\w*|bullied|intimidat\w*|unsafe|stalk\w*)\b", re.I)
+PERSONAL_RE = re.compile(r"\b(?:me|my|i|i'm|i've|us|our)\b", re.I)
+DEVICE_RE = re.compile(r"\b(?:laptop|device|equipment|computer)\b", re.I)
+BENEFIT_ELIG_RE = re.compile(r"\b(?:eligib\w*|enroll\w*|qualify|coverage|start|begin|cover(?:ed)?)\b", re.I)
+RECORD_WORD_RE = re.compile(
+    r"\b(?:performance|salary|pay|compensation|bonus|pip|review|rating|balance|pto|leave|benefits?|medical|status|standing|"
+    r"record|profile|manager|tenure|ticket|disciplin\w*)\b", re.I)
+OTHER_EMPLOYEE_REPLY = ("I can only access your own HR records, so I can't share information about another employee. If you need "
+                        "something about a colleague's situation, please speak with them directly or with People Operations.")
 NEEDS_ID_REPLY = ("To look up your records I need your employee ID (for example E002). What is your ID?")
 
 DEFAULT_ROUTE = {"intent": "general_hr_other", "rag_sufficient": False, "needs_employee_data": False,
-                 "sensitive": False, "out_of_scope": False, "missing_info": [], "search_query": None}
+                 "sensitive": False, "out_of_scope": False, "missing_info": [], "search_query": None, "extra_queries": [],
+                 "remote_args": None, "pto_args": None}
 
 
 @dataclass
@@ -90,6 +110,8 @@ class Turn:
     mcp_down: bool = False
     compliance: dict | None = None
     pto: dict | None = None
+    benefits: dict | None = None
+    benefits_verdict: bool = False  # the user asked about eligibility, enrolment or start dates
 
     def add(self, type_: str, **fields) -> None:
         self.trace.append({"step": len(self.trace) + 1, "type": type_,
@@ -131,10 +153,52 @@ class HRAgent:
         return ("No employee is signed in. For questions about a person's own records, use only an employee ID "
                 "the user has typed in this conversation. Never invent an ID.")
 
+    @staticmethod
+    def _other_employee_named(message: str, signed_in: str | None) -> bool:
+        """True when the message asks about a record (performance, pay, PTO...) of a named colleague other than the user."""
+        if not RECORD_WORD_RE.search(message):
+            return False
+        lowered = message.lower()
+        for emp_id, e in data.employees().items():
+            if emp_id != signed_in and e["name"].lower() in lowered:
+                return True
+        return False
+
+    @staticmethod
+    def _iso(v) -> str | None:
+        try:
+            return date.fromisoformat(str(v)).isoformat()
+        except (TypeError, ValueError):
+            return None
+
+    @classmethod
+    def _valid_remote_args(cls, a) -> dict | None:
+        """Router-extracted trip details; used only when complete and well-formed, otherwise the model asks or calls the tool itself."""
+        if not isinstance(a, dict) or not isinstance(a.get("destination"), str) or not a["destination"].strip():
+            return None
+        start, end = cls._iso(a.get("start_date")), cls._iso(a.get("end_date"))
+        dur = a.get("duration_days")
+        dur = dur if isinstance(dur, int) and not isinstance(dur, bool) and dur > 0 else None
+        if not start or not (end or dur) or (end and end < start):
+            return None
+        out = {"destination": a["destination"].strip(), "start_date": start}
+        if end:
+            out["end_date"] = end
+        else:
+            out["duration_days"] = dur
+        return out
+
+    @classmethod
+    def _valid_pto_args(cls, a) -> dict | None:
+        if not isinstance(a, dict):
+            return None
+        start, end = cls._iso(a.get("start_date")), cls._iso(a.get("end_date")) or cls._iso(a.get("start_date"))
+        return {"start_date": start, "end_date": end} if start and end and end >= start else None
+
     # ------------------------------------------------------------------ step 1: routing
     async def _route(self, message: str, history: list[dict]) -> dict:
         convo = "\n".join(f"{m['role']}: {m['content']}" for m in history[-4:])
-        user = f"Conversation so far:\n{convo or '(none)'}\n\nLatest message: {message}"
+        user = f"{self._date_block()}\n\nConversation so far:\n{convo or '(none)'}\n\nLatest message: {message}"
         try:
             msg = await self._llm([{"role": "system", "content": ROUTER_PROMPT},
                                    {"role": "user", "content": user}], max_tokens=300)
@@ -147,6 +211,11 @@ class HRAgent:
         text = " ".join(m["content"] for m in history if m["role"] == "user") + " " + message
         missing = [m for m in (route["missing_info"] if isinstance(route["missing_info"], list) else [])
                    if m in MISSING_INFO_QUESTIONS]
+        if RULES_Q_RE.search(message):
+            missing = [m for m in missing if m not in ("dates", "destination")]
+        elif (not missing and VAGUE_REMOTE_RE.search(message) and not DATE_HINT_RE.search(text)
+              and not PLACE_HINT_RE.search(text) and not route["sensitive"] and not route["out_of_scope"]):
+            missing = ["dates", "destination"]
         if "dates" in missing and DATE_HINT_RE.search(text):
             missing.remove("dates")
         if "destination" in missing and PLACE_HINT_RE.search(text):
@@ -156,6 +225,13 @@ class HRAgent:
         if "expense_item" in missing and EXPENSE_HINT_RE.search(text):
             missing.remove("expense_item")
         route["missing_info"] = missing
+        eq = route["extra_queries"] if isinstance(route["extra_queries"], list) else []
+        route["remote_args"] = self._valid_remote_args(route["remote_args"])
+        route["pto_args"] = self._valid_pto_args(route["pto_args"])
+        route["extra_queries"] = [q.strip() for q in eq if isinstance(q, str) and q.strip()][:2]
+        if (not route["sensitive"] and not route["out_of_scope"] and SENSITIVE_RE.search(message)
+                and PERSONAL_RE.search(message)):
+            route["sensitive"] = True
         if route["sensitive"]:
             route["intent"] = "hr_case_sensitive"
         if route["out_of_scope"]:
@@ -261,6 +337,9 @@ class HRAgent:
         if result.get("ok") and name == "check_pto_balance" and result.get("pto_eligible") is not None:
             turn.pto = result
             await self._load_sections(turn, set(REF_RE.findall(" ".join(result.get("policy_refs", {}).values()))))
+        if result.get("ok") and name == "lookup_benefits_status":
+            turn.benefits = result
+            await self._load_sections(turn, {("HR-BEN-001", "2.1"), ("HR-BEN-001", "2.2"), ("HR-BEN-001", "3.1"), ("HR-BEN-001", "3.2")})
         if result.get("ok") and name == "check_policy_compliance":
             turn.compliance = result
             # Load the policy sections behind each failed/passed rule so the answer can cite them (verified, not guessed).
@@ -299,6 +378,12 @@ class HRAgent:
         turn = Turn(signed_in=signed_in, allowed_ids={signed_in} if signed_in else typed_ids, allowed_tools=set())
         turn.add("request", message=message, signed_in=signed_in)
 
+        other = self._other_employee_named(message, signed_in)
+        if other:
+            turn.add("guardrail", rule="other_employee_records",
+                     detail="message asks about another employee's records; refused before any tool or model call")
+            return self._finish(turn, {**DEFAULT_ROUTE}, OTHER_EMPLOYEE_REPLY, refused=True)
+
         route = await self._route(message, history)
         turn.add("route", intent=route["intent"], rag_sufficient=route["rag_sufficient"],
                  needs_employee_data=route["needs_employee_data"], sensitive=route["sensitive"],
@@ -315,6 +400,8 @@ class HRAgent:
                 MISSING_INFO_QUESTIONS[m] for m in route["missing_info"])
             turn.add("clarification", question=question, missing=route["missing_info"])
             return self._finish(turn, route, question, clarification=True)
+        if route["needs_employee_data"] and not turn.allowed_ids and not route["sensitive"] and RULES_Q_RE.search(message):
+            route["needs_employee_data"], route["rag_sufficient"] = False, True
         if route["needs_employee_data"] and not turn.allowed_ids and not route["sensitive"]:
             turn.add("clarification", question=NEEDS_ID_REPLY, reason="missing employee ID")
             return self._finish(turn, route, NEEDS_ID_REPLY, clarification=True)
@@ -322,6 +409,8 @@ class HRAgent:
         # --- tool selection for this request
         if route["sensitive"]:
             turn.allowed_tools = {t for t in SENSITIVE_TOOLS}
+            if not turn.allowed_ids:  # nobody identified: nothing to attach a ticket or profile lookup to
+                turn.allowed_tools -= {"create_mock_hr_ticket", "lookup_employee_profile"}
         elif route["rag_sufficient"] and not route["needs_employee_data"]:
             turn.allowed_tools = set(POLICY_TOOLS)
         else:
@@ -332,17 +421,41 @@ class HRAgent:
                  "restricted tool set for a sensitive topic" if route["sensitive"] else "policy and employee tools")
 
         # --- seed retrieval through MCP
-        seed_args = {"query": route["search_query"] or message, "top_k": 5}
+        seed_args = {"query": route["search_query"] or message, "top_k": TOP_K}
         if route["sensitive"]:
             seed_args["doc_id"] = "HR-COC-001"
         turn.allowed_tools.add("search_policy_documents")
         seed = await self._call_tool(turn, "search_policy_documents", seed_args, origin="orchestrator")
+        turn.benefits_verdict = bool(BENEFIT_HINT_RE.search(message) and BENEFIT_ELIG_RE.search(message))
+        # Orchestrator pre-fetches: extra topic searches (query decomposition) plus the data every such request needs anyway.
+        seeds: list[tuple[str, str, dict]] = []
+        if not route["sensitive"]:
+            for q in route["extra_queries"]:
+                seeds.append(("search_policy_documents", {"query": q, "top_k": TOP_K}))
+            if route["intent"] == "remote_work_request":  # the location table (review, notice, maximum) applies to every request
+                seeds.append(("get_policy_section", {"doc_id": "HR-REMOTE-001", "section": "4.4"}))
+            if signed_in and route["intent"] == "remote_work_request" and route["remote_args"]:
+                seeds.append(("check_policy_compliance", {"employee_id": signed_in, "request_type": "temporary_remote_work",
+                                                          **route["remote_args"]}))
+            if route["intent"] == "remote_work_request" and DEVICE_RE.search(message):
+                seeds.append(("get_policy_section", {"doc_id": "HR-SEC-001", "section": "6.2"}))
+            if signed_in and route["needs_employee_data"] and route["intent"] == "pto_request":
+                seeds.append(("check_pto_balance", {"employee_id": signed_in, **(route["pto_args"] or {})}))
+            if signed_in and (route["intent"] == "benefits_question" and route["needs_employee_data"] or (
+                    BENEFIT_HINT_RE.search(message) and BENEFIT_ELIG_RE.search(message) and PERSONAL_RE.search(message))):
+                seeds.append(("lookup_benefits_status", {"employee_id": signed_in}))
+        extra_seeds = []
+        for i, (tool, a) in enumerate(seeds, start=2):
+            if turn.mcp_down:
+                break
+            turn.allowed_tools.add(tool)
+            extra_seeds.append((f"seed_{i}", tool, a, await self._call_tool(turn, tool, a, origin="orchestrator")))
         if turn.mcp_down:
             turn.add("escalation", decision="contact_people_operations", reason="MCP tools unavailable")
             return self._finish(turn, route, MCP_DOWN_REPLY, degraded=True,
                                 escalation={"escalate": True, "target": "People Operations", "reason": "HR systems unreachable"})
         best = max((r["score"] for r in seed.get("results", [])), default=0.0) if seed.get("ok") else 0.0
-        if route["rag_sufficient"] and not route["needs_employee_data"] and not route["sensitive"] and best < MIN_SCORE:
+        if not route["needs_employee_data"] and not route["sensitive"] and not seeds and best < MIN_SCORE:
             turn.add("guardrail", rule="insufficient_evidence", detail=f"best retrieval score {best} < {MIN_SCORE}")
             turn.add("escalation", decision="suggest_hr_ticket", reason="no policy evidence found")
             return self._finish(turn, route, NO_EVIDENCE_REPLY, refused=True,
@@ -355,10 +468,11 @@ class HRAgent:
             system += ("\n\nThis is a sensitive workplace matter. Follow the sensitive-issue workflow exactly. "
                        "Be brief, warm and non-judgmental.")
         messages = [{"role": "system", "content": system}, *history, {"role": "user", "content": message},
-                    {"role": "assistant", "content": None, "tool_calls": [{
-                        "id": "seed_1", "type": "function",
-                        "function": {"name": "search_policy_documents", "arguments": json.dumps(seed_args)}}]},
-                    {"role": "tool", "tool_call_id": "seed_1", "content": json.dumps(seed)[:MAX_TOOL_CHARS]}]
+                    {"role": "assistant", "content": None, "tool_calls": [
+                        {"id": cid, "type": "function", "function": {"name": t, "arguments": json.dumps(a)}}
+                        for cid, t, a in [("seed_1", "search_policy_documents", seed_args), *[(c, t, a) for c, t, a, _ in extra_seeds]]]},
+                    {"role": "tool", "tool_call_id": "seed_1", "content": json.dumps(seed)[:MAX_TOOL_CHARS]},
+                    *[{"role": "tool", "tool_call_id": c, "content": json.dumps(r)[:MAX_TOOL_CHARS]} for c, _, _, r in extra_seeds]]
         tools = self.mcp.openai_tools(only=turn.allowed_tools)
         answer = ""
         try:
@@ -390,8 +504,13 @@ class HRAgent:
                 answer = ((await self._llm(messages, tools=None)).content or "").strip()
         except Exception as e:  # noqa: BLE001 - LLM outage or rate limit after retries
             turn.add("error", where="llm", detail=f"{type(e).__name__}: {str(e)[:160]}")
-            return self._finish(turn, route, LLM_DOWN_REPLY, degraded=True,
-                                escalation={"escalate": True, "target": "People Operations", "reason": "assistant unavailable"})
+            renderable = bool(turn.compliance or (turn.pto and route["intent"] == "pto_request")
+                              or (turn.benefits and turn.benefits_verdict))
+            if not renderable:
+                return self._finish(turn, route, LLM_DOWN_REPLY, degraded=True,
+                                    escalation={"escalate": True, "target": "People Operations", "reason": "assistant unavailable"})
+            turn.add("guardrail", rule="verdict_without_llm", detail="model unavailable; verdict rendered from tool results only")
+            answer = ""  # the code-rendered verdict below needs no model text
         if not answer:
             answer = "I'm sorry, I could not put together an answer. Please rephrase or contact People Operations."
         escalation = None
@@ -427,6 +546,8 @@ class HRAgent:
                     answer = self._render_compliance(turn, answer)
                 elif turn.pto and route["intent"] == "pto_request":
                     answer = self._render_pto(turn)
+                elif turn.benefits and turn.benefits_verdict:
+                    answer = self._render_benefits(turn)
             retrieved = list(turn.retrieved.values())
             citations, unverified = extract_citations(answer, retrieved)
             full = {f"{r['doc_id']} §{r['section']}": r for r in retrieved}
@@ -445,6 +566,30 @@ class HRAgent:
                 "tool_calls": turn.tool_calls, "pending_actions": turn.new_pending, "artifacts": turn.artifacts,
                 "escalation": escalation, "clarification": clarification, "refused": refused, "degraded": degraded,
                 "intent": route["intent"], "latency_ms": round((time.time() - turn.started) * 1000)}
+
+    def _render_benefits(self, turn: Turn) -> str:
+        """Eligibility verdict rendered from the benefits record, so it never depends on the model reading the data."""
+        r, fmt = turn.benefits, self._fmt_date
+        k401 = ("" if not r.get("retirement_401k_eligible") else
+                " You are enrolled in the 401(k)." if r.get("retirement_401k_enrolled") else
+                " The 401(k) is available to you.")
+        if not r["benefits_eligible"]:
+            out = [f"**{r['name']}, you are not eligible for medical, dental or vision coverage.** You are scheduled for "
+                   f"{r['scheduled_hours_per_week']} hours a week, and the plans cover regular employees scheduled for 30 or more. "
+                   f"[HR-BEN-001 §2.2]"]
+            if r.get("notes"):
+                out.append(f"Your record notes: {r['notes']}.")
+            return "\n\n".join(out) + (("\n\n" + k401.strip()) if k401 else "")
+        if not r["eligible_now"]:
+            return (f"**{r['name']}, you are eligible, and your coverage starts {fmt(r['eligibility_start_date'])}.** Benefits begin on the "
+                    f"first of the month after 30 days of employment. [HR-BEN-001 §3.1]\n\n"
+                    f"You must enroll within 30 days of becoming eligible"
+                    + (f", which is by {fmt(r['enrollment_deadline'])}" if r.get("enrollment_deadline") else "") + ". [HR-BEN-001 §3.2]" + k401)
+        plans = ", ".join(f"{label}: {r[key]}" for label, key in (("medical", "medical_plan"), ("dental", "dental_plan"), ("vision", "vision_plan"))
+                          if r.get(key))
+        return (f"**{r['name']}, you are eligible for medical, dental and vision coverage"
+                f"{' and are enrolled' if r['enrollment_status'] == 'enrolled' else ''}.** Your coverage began "
+                f"{fmt(r['eligibility_start_date'])}. [HR-BEN-001 §3.1]" + (f"\n\nYour plans: {plans}." if plans else "") + k401)
 
     def _render_pto(self, turn: Turn) -> str:
         r = turn.pto
