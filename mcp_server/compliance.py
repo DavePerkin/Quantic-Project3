@@ -4,6 +4,8 @@ The tool returns structured pass/fail checks with a policy reference for each on
 The agent should still retrieve and cite the policy text itself (search_policy_documents)."""
 from __future__ import annotations
 
+import re
+
 from datetime import date
 
 from mcp_server import data
@@ -41,6 +43,8 @@ def classify_destination(text: str, home_state: str) -> tuple[str, str]:
     low = raw.lower()
     if not raw:
         raise ValueError("destination is required (a two-letter US state code or a country name).")
+    if not re.fullmatch(r"[A-Za-z][A-Za-z .'\-]{1,39}", raw) or "e.g" in low:
+        raise ValueError("destination must be one place: a two-letter US state code or a country name (not a description or example text).")
     if low in US_ALIASES:
         raise ValueError("destination must be a specific US state (for example CO) or a country other than the US.")
     code = raw.upper() if len(raw) == 2 and raw.upper() in STATE_CODES else STATE_NAMES.get(low)

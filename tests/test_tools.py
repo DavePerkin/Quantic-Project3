@@ -135,3 +135,11 @@ def test_remote_duration_days_replaces_end_date():
     assert out["dates"]["end"] == "2027-03-14" and out["dates"]["days_requested"] == 42
     assert out["overall"] == "needs_exception"
     assert tools.check_policy_compliance("E002", "temporary_remote_work", "2027-02-01", None, "CO")["error_code"] == "missing_end"
+
+
+def test_placeholder_or_descriptive_destinations_are_rejected():
+    from mcp_server import tools
+    for bad in ["US state where the company is registered, e.g. CO, or a country, e.g. Ireland", "somewhere warm and sunny, maybe 2 places", ""]:
+        r = tools.check_policy_compliance("E002", "temporary_remote_work", "2027-02-01", None, bad, duration_days=14)
+        assert r["ok"] is False, bad
+    assert tools.check_policy_compliance("E002", "temporary_remote_work", "2027-02-01", None, "Ireland", duration_days=14)["ok"]
