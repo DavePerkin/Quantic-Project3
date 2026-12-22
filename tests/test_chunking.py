@@ -5,6 +5,7 @@ from rag.config import MAX_CHUNK_WORDS
 EXPECTED_DOCS = {
     "HR-PTO-001", "HR-HOL-001", "HR-REMOTE-001", "HR-SEC-001", "HR-TAX-001", "HR-EXP-001",
     "HR-BEN-001", "HR-ONB-001", "HR-LEAVE-001", "HR-COC-001", "HR-GEN-001",
+    "HR-PERF-001", "HR-SAFE-001", "HR-SEP-001",
 }
 
 
