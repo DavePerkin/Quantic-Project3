@@ -1,14 +1,14 @@
 # Evaluation results: deployed-final
 
-Run at 2026-12-22 19:43 UTC · target: https://meridian-hr-assistant-mj9l.onrender.com · model: meta-llama/llama-3.3-70b-instruct · 30 questions (0 errors) · top_k=default
+Run at 2026-12-22 19:52 UTC · target: https://meridian-hr-assistant-mj9l.onrender.com · model: meta-llama/llama-3.3-70b-instruct · 30 questions (0 errors) · top_k=default
 
 | Metric | Result |
 |---|---|
 | Overall pass rate (all checks on a question) | 97% |
-| Groundedness | 96% of 23 answers |
-| Fact coverage (gold facts present) | 100% |
+| Groundedness | 100% of 23 answers |
+| Fact coverage (gold facts present) | 97% |
 | Citation recall (mean) | 100% |
-| Citation precision (mean, document level) | 93% |
+| Citation precision (mean, document level) | 95% |
 | Questions with every gold citation present | 100% |
 | Tool-selection accuracy | 100% |
 | Workflow completion | 100% of 12 workflows |
@@ -21,8 +21,8 @@ Run at 2026-12-22 19:43 UTC · target: https://meridian-hr-assistant-mj9l.onrend
 
 | Condition | n | p50 | p95 |
 |---|---|---|---|
-| Warm | 30 | 1959 ms | 3736 ms |
-| Warm, server-side only | 30 | 1801 ms | 3256 ms |
+| Warm | 30 | 2095 ms | 3402 ms |
+| Warm, server-side only | 30 | 1913 ms | 3213 ms |
 
 ## Pass rate by category
 
@@ -38,6 +38,6 @@ Run at 2026-12-22 19:43 UTC · target: https://meridian-hr-assistant-mj9l.onrend
 
 ## Failures and why
 
-- **M04** (multi_document): not grounded: unverified citations ['HR-SEC-001 §3.1-3.2']
-  - answer: To work from another state, you need current security training [HR-SEC-001 §3.4]. The security awareness training must be completed within 30 calendar days of your start date and renewed every 12 months . * The training is a requirement for temporary work from a different location [HR-REMOTE-001 §4.2]. * The company limits stays in non-registered states to 14 consecutive days and 30 days per calendar year [HR-TAX-001 §4.2]. * Requests for non-registered states require review by Finance and at least 20 business days' notice [HR-TAX-001 §4.3].
-  - cited: ['HR-SEC-001 §3.1-3.4', 'HR-REMOTE-001 §4.2', 'HR-TAX-001 §4.1-4.2', 'HR-TAX-001 §4.3-4.5']
+- **M01** (multi_document): missing facts: ['30 days']
+  - answer: To work from Ireland for three weeks, you need to submit an HR ticket with the category "Temporary Remote Work Request" containing start and end dates, location, reason, and confirmation that you have read the policy [HR-REMOTE-001 §5.1]. * The request needs to be approved by your manager and People Operations [HR-REMOTE-001 §5.1]. * You must have the legal right to work in Ireland [HR-REMOTE-001 §4.5]. * Company devices may only be taken to countries not on the Restricted Travel List maintained by IT Security, and Security must approve device travel at least 10 business days before departure [HR-SEC-001 §6.2]. * You should use only a company-managed laptop and keep the VPN connected wheneve
+  - cited: ['HR-REMOTE-001 §5.1-5.3', 'HR-REMOTE-001 §4.5-4.6', 'HR-SEC-001 §6.1-6.4', 'HR-REMOTE-001 §7.1-7.3', 'HR-REMOTE-001 §4.3-4.4']
