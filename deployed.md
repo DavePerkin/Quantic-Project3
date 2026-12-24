@@ -5,7 +5,7 @@
 | Platform | Render, free web service (blueprint: `render.yaml`) |
 | Live URL | https://meridian-hr-assistant-mj9l.onrender.com |
 | Health check | https://meridian-hr-assistant-mj9l.onrender.com/health (JSON for tools and CI; a browser shows the graphical page, `?format=json` forces JSON) |
-| Status page | https://meridian-hr-assistant-mj9l.onrender.com/status (graphical view of health and tools) |
+| Status page | https://meridian-hr-assistant-mj9l.onrender.com/status (overview of each component and the MCP tool list) |
 | Tool discovery | https://meridian-hr-assistant-mj9l.onrender.com/tools |
 | Repository | https://github.com/DavePerkin/Quantic-Project3 (branch `main`) |
 | Runtime | Python 3.12.8, uvicorn, one process; the MCP server is a child process (stdio) |

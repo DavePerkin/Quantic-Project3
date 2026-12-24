@@ -92,6 +92,7 @@ def test_status_page_is_served_and_reads_the_json_endpoints():
         r = c.get("/status")
         assert r.status_code == 200 and "text/html" in r.headers["content-type"]
         assert 'fetch("/health?format=json"' in r.text and 'fetch("/tools"' in r.text
+        assert "Uptime" not in r.text and "uptime_seconds" not in r.text  # the numbers live on /health, not here
 
 
 def test_health_is_json_for_tools_and_graphical_for_browsers():
@@ -99,7 +100,7 @@ def test_health_is_json_for_tools_and_graphical_for_browsers():
         j = c.get("/health")  # no Accept: text/html, as CI, curl and Render send
         assert "application/json" in j.headers["content-type"] and j.json()["mcp"]["connected"] is True
         b = c.get("/health", headers={"Accept": "text/html,application/xhtml+xml,*/*;q=0.8"})
-        assert b.status_code == 200 and "text/html" in b.headers["content-type"] and 'fetch("/health?format=json"' in b.text
+        assert b.status_code == 200 and "text/html" in b.headers["content-type"] and "uptime_seconds" in b.text and 'fetch("/tools"' not in b.text
         forced = c.get("/health?format=json", headers={"Accept": "text/html"})
         assert "application/json" in forced.headers["content-type"] and forced.json()["status"] == "ok"
         assert c.get("/health", headers={"Accept": "application/json"}).json()["index"]["documents"] >= 1

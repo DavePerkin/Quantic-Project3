@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Meridian HR Assistant: health check</title>
+<link rel="stylesheet" href="/static/style.css">
+<style>
+  .wrap { max-width: 900px; margin: 20px auto; padding: 0 16px; }
+  .top { display:flex; align-items:center; gap:14px; flex-wrap:wrap; background:var(--card); border:1px solid var(--line); border-radius:14px; padding:16px 20px; }
+  .badge { font-weight:700; font-size:20px; padding:6px 16px; border-radius:999px; background:#e5e7eb; }
+  .badge.ok { background:var(--ok-bg); color:#166534; } .badge.bad { background:var(--bad-bg); color:#991b1b; } .badge.wait { background:var(--warn-bg); color:#92400e; }
+  .top .meta { color:var(--muted); font-size:13px; }
+  .cards { display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:12px; margin:14px 0; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px 16px; }
+  .card h3 { margin:0 0 8px; font-size:12px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); }
+  .row { display:flex; justify-content:space-between; gap:12px; padding:6px 0; border-top:1px solid var(--line); font-size:14px; }
+  .row:first-of-type { border-top:0; } .row .k { color:var(--muted); font-family:ui-monospace, Consolas, monospace; font-size:13px; }
+  .row .v { font-weight:600; text-align:right; word-break:break-word; }
+  .v.t { color:#16a34a; } .v.f { color:#dc2626; }
+  pre { background:#0f172a; color:#e2e8f0; padding:14px 16px; border-radius:12px; overflow:auto; font-size:12.5px; }
+  .foot { margin:14px 0; font-size:12.5px; color:var(--muted); } .foot a { color:var(--brand); }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><div class="logo">M</div><div><h1>Meridian HR Assistant</h1><p>GET /health</p></div></div>
+  <div class="controls"><a href="/status">Service status</a> · <a href="/">Open the chat</a></div>
+</header>
+<div class="wrap">
+  <div class="top"><span id="badge" class="badge wait">checking…</span><span class="meta" id="meta">Contacting the service. After a long idle period the free tier can take a minute or two to wake up.</span></div>
+  <div class="cards" id="cards"></div>
+  <h3 style="font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)">Response body</h3>
+  <pre id="raw">waiting for the service…</pre>
+  <p class="foot">Refreshes every 10 seconds. Same data as <a href="/health?format=json">/health?format=json</a> (what CI and other programs receive).</p>
+</div>
+<script>
+const $ = (id) => document.getElementById(id);
+function card(title, rows) {
+  const c = document.createElement("div"); c.className = "card";
+  const h = document.createElement("h3"); h.textContent = title; c.append(h);
+  for (const [k, v] of rows) {
+    const r = document.createElement("div"); r.className = "row";
+    const a = document.createElement("span"); a.className = "k"; a.textContent = k;
+    const b = document.createElement("span"); b.className = "v"; b.textContent = v === null || v === "" ? "null" : String(v);
+    if (v === true) b.classList.add("t"); if (v === false) b.classList.add("f");
+    r.append(a, b); c.append(r);
+  }
+  return c;
+}
+async function refresh() {
+  try {
+    const r = await fetch("/health?format=json", { cache: "no-store", headers: { Accept: "application/json" } }); const h = await r.json();
+    $("badge").textContent = h.status; $("badge").className = "badge " + (h.status === "ok" ? "ok" : "bad");
+    $("meta").textContent = "HTTP " + r.status + " · version " + h.version + " · commit " + (h.commit || "not reported") + " · uptime " + h.uptime_seconds + " s";
+    $("cards").replaceChildren(
+      card("service", [["status", h.status], ["version", h.version], ["commit", h.commit], ["uptime_seconds", h.uptime_seconds], ["demo_date", h.demo_date]]),
+      card("mcp", [["connected", h.mcp.connected], ["transport", h.mcp.transport], ["tools", h.mcp.tools], ["ping_ms", h.mcp.ping_ms], ["error", h.mcp.error]]),
+      card("index", [["ready", h.index.ready], ["documents", h.index.documents], ["chunks", h.index.chunks]]),
+      card("llm", [["configured", h.llm.configured], ["model", h.llm.model]]));
+    $("raw").textContent = JSON.stringify(h, null, 2);
+  } catch (e) {
+    $("badge").textContent = "waking up…"; $("badge").className = "badge wait";
+    $("meta").textContent = "The service did not answer. On the free tier the first request after idle takes 1 to 1.5 minutes; this page keeps retrying.";
+  }
+}
+refresh(); setInterval(refresh, 10000);
+</script>
+</body>
+</html>

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Meridian HR Assistant: status</title>
+<title>Meridian HR Assistant: service status</title>
 <link rel="stylesheet" href="/static/style.css">
 <style>
   .wrap { max-width: 1000px; margin: 20px auto; padding: 0 16px; }
@@ -12,11 +12,12 @@
   .hero.ok .dot { background:#16a34a; box-shadow:0 0 0 6px var(--ok-bg); } .hero.bad .dot { background:#dc2626; box-shadow:0 0 0 6px var(--bad-bg); }
   .hero.wait .dot { background:#d97706; box-shadow:0 0 0 6px var(--warn-bg); }
   .hero h2 { margin:0; font-size:20px; } .hero p { margin:2px 0 0; color:var(--muted); font-size:13.5px; }
-  .grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(210px, 1fr)); gap:12px; margin:14px 0; }
-  .tile { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px 16px; }
-  .tile h3 { margin:0 0 6px; font-size:12px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); }
-  .big { font-size:28px; font-weight:650; line-height:1.15; } .sub { font-size:12.5px; color:var(--muted); margin-top:4px; word-break:break-word; }
-  .tile.ok { border-left:4px solid #16a34a; } .tile.bad { border-left:4px solid #dc2626; } .tile.wait { border-left:4px solid #d97706; }
+  .checks { background:var(--card); border:1px solid var(--line); border-radius:12px; margin:14px 0; }
+  .check { display:flex; align-items:center; gap:14px; padding:13px 18px; border-top:1px solid var(--line); }
+  .check:first-child { border-top:0; }
+  .mark { width:26px; height:26px; border-radius:50%; display:flex; align-items:center; justify-content:center; color:#fff; font-weight:700; flex:none; background:#9ca3af; }
+  .check.ok .mark { background:#16a34a; } .check.bad .mark { background:#dc2626; } .check.wait .mark { background:#d97706; }
+  .check b { display:block; font-size:15px; } .check span.d { color:var(--muted); font-size:13px; }
   .tools { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px 16px; }
   .tools h3 { margin:0 0 10px; font-size:12px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); }
   .tool { display:flex; gap:10px; padding:7px 0; border-top:1px solid var(--line); font-size:13.5px; } .tool:first-of-type { border-top:0; }
@@ -27,26 +28,22 @@
 <body>
 <header>
   <div class="brand"><div class="logo">M</div><div><h1>Meridian HR Assistant</h1><p>Service status</p></div></div>
-  <div class="controls"><a href="/">Open the chat</a></div>
+  <div class="controls"><a href="/health">Health check</a> · <a href="/">Open the chat</a></div>
 </header>
 <div class="wrap">
   <div id="hero" class="hero wait"><div class="dot"></div><div><h2 id="heroTitle">Checking…</h2><p id="heroSub">Contacting the service. After a long idle period the free tier can take a minute or two to wake up.</p></div></div>
-  <div class="grid" id="tiles"></div>
+  <div class="checks" id="checks"></div>
   <div class="tools"><h3>MCP tools discovered at runtime</h3><div id="tools">Loading…</div></div>
-  <p class="foot">Refreshes every 10 seconds. Raw JSON: <a href="/health?format=json">/health?format=json</a> · <a href="/tools">/tools</a></p>
+  <p class="foot">Refreshes every 10 seconds. Tool list as JSON: <a href="/tools">/tools</a> · Detailed numbers: <a href="/health">/health</a></p>
 </div>
 <script>
 const $ = (id) => document.getElementById(id);
-function tile(title, big, sub, state) {
-  const d = document.createElement("div"); d.className = "tile " + (state || "");
-  const h = document.createElement("h3"); h.textContent = title;
-  const b = document.createElement("div"); b.className = "big"; b.textContent = big;
-  const s = document.createElement("div"); s.className = "sub"; s.textContent = sub || "";
-  d.append(h, b, s); return d;
-}
-function uptime(sec) {
-  if (sec < 90) return sec + " s"; if (sec < 5400) return Math.round(sec / 60) + " min";
-  return (sec / 3600).toFixed(1) + " h";
+function check(name, state, text) {
+  const d = document.createElement("div"); d.className = "check " + state;
+  const m = document.createElement("div"); m.className = "mark"; m.textContent = state === "ok" ? "\u2713" : state === "bad" ? "\u2717" : "\u2026";
+  const t = document.createElement("div"); const b = document.createElement("b"); b.textContent = name;
+  const x = document.createElement("span"); x.className = "d"; x.textContent = text; t.append(b, x);
+  d.append(m, t); return d;
 }
 function hero(state, title, sub) { $("hero").className = "hero " + state; $("heroTitle").textContent = title; $("heroSub").textContent = sub; }
 async function refresh() {
@@ -56,15 +53,13 @@ async function refresh() {
     const llm = h.llm && h.llm.configured;
     hero(ok && llm ? "ok" : ok ? "wait" : "bad", ok && llm ? "All systems operational" : ok ? "Running, but the LLM is not configured" : "Degraded",
          ok && llm ? "Web app, MCP tool server, policy index and LLM are all ready." : ok ? "Set LLM_API_KEY, LLM_BASE_URL and LLM_MODEL." : (h.mcp && h.mcp.error) || "A component is not ready.");
-    const t = $("tiles"); t.replaceChildren(
-      tile("MCP server", h.mcp.connected ? "Connected" : "Down", h.mcp.transport + " transport · ping " + h.mcp.ping_ms + " ms", h.mcp.connected ? "ok" : "bad"),
-      tile("Tools", String(h.mcp.tools), "discovered over MCP", h.mcp.tools >= 5 ? "ok" : "bad"),
-      tile("Policy index", h.index.documents + " docs", h.index.chunks + " chunks", h.index.ready ? "ok" : "bad"),
-      tile("LLM", h.llm.configured ? "Configured" : "Missing key", h.llm.model || "no model set", h.llm.configured ? "ok" : "bad"),
-      tile("Version", h.version, h.commit ? "commit " + h.commit : "commit not reported"),
-      tile("Uptime", uptime(h.uptime_seconds), "since last start (free tier restarts after idle)"),
-      tile("Demo date", h.demo_date, "fixed so date maths is reproducible"));
+    $("checks").replaceChildren(
+      check("Web app", "ok", "Serving the chat page and the API."),
+      check("MCP tool server", h.mcp.connected ? "ok" : "bad", h.mcp.connected ? "Connected; the agent can discover and call its tools." : "Not connected: " + (h.mcp.error || "unknown error")),
+      check("Policy index", h.index.ready ? "ok" : "bad", h.index.ready ? "Policy documents are indexed and searchable." : "The policy index is not ready."),
+      check("Language model", llm ? "ok" : "wait", llm ? "Configured; answers can be generated." : "No API key configured, so the agent cannot answer yet."));
   } catch (e) {
+    $("checks").replaceChildren();
     hero("wait", "Waking up…", "The service did not answer. On the free tier the first request after idle takes 1 to 1.5 minutes; this page keeps retrying.");
   }
   try {

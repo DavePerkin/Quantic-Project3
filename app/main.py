@@ -146,7 +146,7 @@ def create_app(chat_fn=None, rate_limit_per_minute: int | None = None) -> FastAP
 
     @app.get("/status", include_in_schema=False)
     async def status_page():
-        """Human-readable view of /health and /tools (the JSON endpoints stay as they are)."""
+        """Overview page: is each part up, plus the MCP tool catalogue. (/health has the detailed numbers.)"""
         return FileResponse(STATIC / "status.html")
 
     @app.get("/health")
@@ -154,7 +154,7 @@ def create_app(chat_fn=None, rate_limit_per_minute: int | None = None) -> FastAP
         """JSON health check. A browser (Accept: text/html) gets the graphical page instead, which reads this same
         endpoint; CI, curl and Render send no text/html, so they still get JSON. ?format=json forces JSON."""
         if format.lower() != "json" and "text/html" in request.headers.get("accept", ""):
-            return FileResponse(STATIC / "status.html", headers={"Vary": "Accept"})
+            return FileResponse(STATIC / "health.html", headers={"Vary": "Accept"})
         mcp: MCPClient = app.state.mcp
         t0 = time.time()
         mcp_ok = await mcp.ping()
