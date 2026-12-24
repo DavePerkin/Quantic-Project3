@@ -118,12 +118,12 @@ $env:MCP_TRANSPORT="streamable-http"; $env:MCP_PORT="8001"; python -m mcp_server
 | Endpoint | Purpose |
 |---|---|
 | `GET /` | Chat UI |
-| `GET /status` | Graphical overview: is each part up (web app, MCP server, policy index, LLM), plus the MCP tools discovered at runtime; refreshed every 10 seconds |
+| `GET /status` | Graphical overview: is each part up (web app, MCP server, policy index, LLM), plus the names of the MCP tools discovered at runtime; refreshed every 10 seconds |
 | `POST /chat` | `{"message", "employee_id"?, "history"?}` returns `answer`, `citations` (document, section, snippet), `tool_trace`, `pending_actions`, `artifacts`, `escalation`, `clarification`, `latency_ms` |
 | `POST /confirm` | `{"action_id", "employee_id"}` confirms a prepared mock ticket |
 | `POST /cancel` | Cancels a prepared action |
 | `GET /health` | Status, version, commit, uptime, MCP connectivity (tool count, ping time), index size, LLM configuration. Returns JSON (503 if MCP or the index is down). A browser that asks for HTML gets the graphical status page instead; `?format=json` always returns JSON |
-| `GET /tools` | MCP tool names and descriptions discovered at runtime |
+| `GET /tools` | MCP tool names and descriptions discovered at runtime. JSON for programs; a browser gets a readable table; `?format=json` always returns JSON |
 | `GET /employees` | Employee list for the UI drop-down |
 
 ```powershell

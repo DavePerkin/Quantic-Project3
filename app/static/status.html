@@ -22,6 +22,8 @@
   .tools h3 { margin:0 0 10px; font-size:12px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); }
   .tool { display:flex; gap:10px; padding:7px 0; border-top:1px solid var(--line); font-size:13.5px; } .tool:first-of-type { border-top:0; }
   .tool code { font-family:ui-monospace, Consolas, monospace; min-width:230px; color:var(--brand); }
+  .chips { display:flex; flex-wrap:wrap; gap:8px; } .chips code { font-family:ui-monospace, Consolas, monospace; font-size:13px; background:#eef2ff; color:var(--brand); padding:4px 10px; border-radius:999px; }
+  .more { margin:12px 0 0; font-size:13px; } .more a { color:var(--brand); }
   .foot { margin:14px 0; font-size:12.5px; color:var(--muted); } .foot a { color:var(--brand); }
 </style>
 </head>
@@ -33,8 +35,8 @@
 <div class="wrap">
   <div id="hero" class="hero wait"><div class="dot"></div><div><h2 id="heroTitle">Checking…</h2><p id="heroSub">Contacting the service. After a long idle period the free tier can take a minute or two to wake up.</p></div></div>
   <div class="checks" id="checks"></div>
-  <div class="tools"><h3>MCP tools discovered at runtime</h3><div id="tools">Loading…</div></div>
-  <p class="foot">Refreshes every 10 seconds. Tool list as JSON: <a href="/tools">/tools</a> · Detailed numbers: <a href="/health">/health</a></p>
+  <div class="tools"><h3>MCP tools available to the agent</h3><div id="tools" class="chips">Loading…</div><p class="more"><a href="/tools">See what each tool does</a></p></div>
+  <p class="foot">Refreshes every 10 seconds. Tool details: <a href="/tools">/tools</a> · Detailed numbers: <a href="/health">/health</a></p>
 </div>
 <script>
 const $ = (id) => document.getElementById(id);
@@ -63,14 +65,9 @@ async function refresh() {
     hero("wait", "Waking up…", "The service did not answer. On the free tier the first request after idle takes 1 to 1.5 minutes; this page keeps retrying.");
   }
   try {
-    const r = await fetch("/tools", { cache: "no-store" }); const j = await r.json();
+    const r = await fetch("/tools?format=json", { cache: "no-store", headers: { Accept: "application/json" } }); const j = await r.json();
     const box = $("tools"); box.replaceChildren();
-    for (const t of j.tools) {
-      const row = document.createElement("div"); row.className = "tool";
-      const c = document.createElement("code"); c.textContent = t.name;
-      const d = document.createElement("span"); d.textContent = (t.description || "").split(/(?<=[.!?])\s/)[0];
-      row.append(c, d); box.append(row);
-    }
+    for (const t of j.tools) { const c = document.createElement("code"); c.textContent = t.name; box.append(c); }
   } catch (e) { /* keep the previous list */ }
 }
 refresh(); setInterval(refresh, 10000);

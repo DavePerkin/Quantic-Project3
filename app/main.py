@@ -179,10 +179,14 @@ def create_app(chat_fn=None, rate_limit_per_minute: int | None = None) -> FastAP
         return UTF8JSONResponse(body, status_code=200 if body["status"] == "ok" else 503, headers={"Vary": "Accept"})
 
     @app.get("/tools")
-    async def tools():
-        """Tool discovery: what the MCP server exposes (this is what the agent sees)."""
-        return {"transport": app.state.mcp.transport,
-                "tools": [{"name": t["name"], "description": t.get("description", "")} for t in app.state.mcp.tools]}
+    async def tools(request: Request, format: str = ""):
+        """Tool discovery: what the MCP server exposes (this is what the agent sees). JSON for programs; a browser
+        (Accept: text/html) gets a readable table of the same fields. ?format=json forces JSON."""
+        if format.lower() != "json" and "text/html" in request.headers.get("accept", ""):
+            return FileResponse(STATIC / "tools.html", headers={"Vary": "Accept"})
+        return UTF8JSONResponse({"transport": app.state.mcp.transport,
+                                 "tools": [{"name": t["name"], "description": t.get("description", "")} for t in app.state.mcp.tools]},
+                                headers={"Vary": "Accept"})
 
     @app.get("/employees")
     async def employees():
