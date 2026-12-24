@@ -4,7 +4,7 @@
 |---|---|
 | Platform | Render, free web service (blueprint: `render.yaml`) |
 | Live URL | https://meridian-hr-assistant-mj9l.onrender.com |
-| Health check | https://meridian-hr-assistant-mj9l.onrender.com/health (JSON) |
+| Health check | https://meridian-hr-assistant-mj9l.onrender.com/health (JSON for tools and CI; a browser shows the graphical page, `?format=json` forces JSON) |
 | Status page | https://meridian-hr-assistant-mj9l.onrender.com/status (graphical view of health and tools) |
 | Tool discovery | https://meridian-hr-assistant-mj9l.onrender.com/tools |
 | Repository | https://github.com/DavePerkin/Quantic-Project3 (branch `main`) |

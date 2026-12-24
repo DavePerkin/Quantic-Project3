@@ -33,7 +33,7 @@
   <div id="hero" class="hero wait"><div class="dot"></div><div><h2 id="heroTitle">Checking…</h2><p id="heroSub">Contacting the service. After a long idle period the free tier can take a minute or two to wake up.</p></div></div>
   <div class="grid" id="tiles"></div>
   <div class="tools"><h3>MCP tools discovered at runtime</h3><div id="tools">Loading…</div></div>
-  <p class="foot">Refreshes every 10 seconds. Raw JSON: <a href="/health">/health</a> · <a href="/tools">/tools</a></p>
+  <p class="foot">Refreshes every 10 seconds. Raw JSON: <a href="/health?format=json">/health?format=json</a> · <a href="/tools">/tools</a></p>
 </div>
 <script>
 const $ = (id) => document.getElementById(id);
@@ -51,7 +51,7 @@ function uptime(sec) {
 function hero(state, title, sub) { $("hero").className = "hero " + state; $("heroTitle").textContent = title; $("heroSub").textContent = sub; }
 async function refresh() {
   try {
-    const r = await fetch("/health", { cache: "no-store" }); const h = await r.json();
+    const r = await fetch("/health?format=json", { cache: "no-store", headers: { Accept: "application/json" } }); const h = await r.json();
     const ok = h.status === "ok";
     const llm = h.llm && h.llm.configured;
     hero(ok && llm ? "ok" : ok ? "wait" : "bad", ok && llm ? "All systems operational" : ok ? "Running, but the LLM is not configured" : "Degraded",

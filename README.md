@@ -5,7 +5,7 @@ An agentic HR assistant for a fictional company, **Meridian Works**. Employees a
 All people, policies and data are synthetic. Nothing here is real HR advice and no real system is touched.
 
 - **Live app:** https://meridian-hr-assistant-mj9l.onrender.com (free tier: the first request after idle takes 1 to 1.5 minutes, see [Cold starts](#cold-starts-on-the-free-tier))
-- **Health check:** https://meridian-hr-assistant-mj9l.onrender.com/health (JSON) and https://meridian-hr-assistant-mj9l.onrender.com/status (graphical view)
+- **Health check:** https://meridian-hr-assistant-mj9l.onrender.com/health (graphical in a browser, JSON for tools; add `?format=json` to force JSON) and https://meridian-hr-assistant-mj9l.onrender.com/status (same page)
 - **Design, tool schemas, guardrails and evaluation:** [design-and-evaluation.md](design-and-evaluation.md)
 - **Deployment details:** [deployed.md](deployed.md) · **AI tooling used:** [ai-tooling.md](ai-tooling.md)
 
@@ -122,7 +122,7 @@ $env:MCP_TRANSPORT="streamable-http"; $env:MCP_PORT="8001"; python -m mcp_server
 | `POST /chat` | `{"message", "employee_id"?, "history"?}` returns `answer`, `citations` (document, section, snippet), `tool_trace`, `pending_actions`, `artifacts`, `escalation`, `clarification`, `latency_ms` |
 | `POST /confirm` | `{"action_id", "employee_id"}` confirms a prepared mock ticket |
 | `POST /cancel` | Cancels a prepared action |
-| `GET /health` | Status, version, commit, uptime, MCP connectivity (tool count, ping time), index size, LLM configuration. Returns 503 if MCP or the index is down |
+| `GET /health` | Status, version, commit, uptime, MCP connectivity (tool count, ping time), index size, LLM configuration. Returns JSON (503 if MCP or the index is down). A browser that asks for HTML gets the graphical status page instead; `?format=json` always returns JSON |
 | `GET /tools` | MCP tool names and descriptions discovered at runtime |
 | `GET /employees` | Employee list for the UI drop-down |
 

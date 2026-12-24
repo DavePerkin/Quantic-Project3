@@ -150,7 +150,11 @@ def create_app(chat_fn=None, rate_limit_per_minute: int | None = None) -> FastAP
         return FileResponse(STATIC / "status.html")
 
     @app.get("/health")
-    async def health():
+    async def health(request: Request, format: str = ""):
+        """JSON health check. A browser (Accept: text/html) gets the graphical page instead, which reads this same
+        endpoint; CI, curl and Render send no text/html, so they still get JSON. ?format=json forces JSON."""
+        if format.lower() != "json" and "text/html" in request.headers.get("accept", ""):
+            return FileResponse(STATIC / "status.html", headers={"Vary": "Accept"})
         mcp: MCPClient = app.state.mcp
         t0 = time.time()
         mcp_ok = await mcp.ping()
@@ -172,7 +176,7 @@ def create_app(chat_fn=None, rate_limit_per_minute: int | None = None) -> FastAP
             "llm": {"configured": bool(config.LLM_API_KEY), "model": config.LLM_MODEL},
             "demo_date": data.today().isoformat(),
         }
-        return UTF8JSONResponse(body, status_code=200 if body["status"] == "ok" else 503)
+        return UTF8JSONResponse(body, status_code=200 if body["status"] == "ok" else 503, headers={"Vary": "Accept"})
 
     @app.get("/tools")
     async def tools():
