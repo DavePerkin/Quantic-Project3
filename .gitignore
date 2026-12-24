@@ -17,3 +17,5 @@ chroma_db/
 .vscode/
 .idea/
 'n.cache/'nchroma_db/
+
+*.zip
