@@ -55,11 +55,17 @@ AI-generated code and AI-powered behavior both needed checking. These are the pr
 - Run the generated code and read the failures. Most problems were found by running the code and the evaluation, not by reading it.
 - Keep secrets out of the repository from the start and assume anything pasted into a chat is exposed.
 
-## What I checked myself
+## Fully manual checks
 
-**TODO (replace this line with your own words before submitting):** which parts you ran and read, what you changed, how you verified the results, and what you would not trust without checking.
+- A free LLM model simply was not available.  I searched for free models and added them to the code, but in every case, the model had been removed (even though it was still liste3d as avaialbe) or it was throttled to the point it was unavaialbe.  The fix was to use an inexpensive model from Meta. 
+- There were no issues setting up RAG, MCP, or the agents.  
+- Issues were noted when running the tests for accuracy and accountability to business rules.  The project was tested over 30 times with differnet breaks for adjustments and retesting.  MOst notabably, the issues were often:
+    - initial tests showed frequest failures to follow the rules.  With 30+ questions devised, the intial runs were less then 50% on target 
+    - updates to the rules fixed some responses but then failed on responses that previously passed. 
+    - A review of the questions revealed some contradicitons qhich may have been partily responsible.  These were fixed to be less ambigious. 
+    - Fixes to the rules had to be reviewed manually to ensure that the new set of rules would not undo anything that had previously passed. Unless the repsonse uncovered a real issue, in which case it remained. 
 
 ## Prompts and data safety
 
 - No real employee data, credentials or company documents were used. All data is synthetic.
-- API keys live only in a git-ignored `.env` file and in Render's environment settings. A key that was committed by mistake was caught by GitHub push protection, removed from history before it was pushed, and rotated.
+- API keys live only in a git-ignored `.env` file and in Render's environment settings. A key that was committed by mistake was caught by GitHub push protection, removed from history before it was pushed. The key was removed and reset.  

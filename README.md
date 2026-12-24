@@ -5,7 +5,7 @@ An agentic HR assistant for a fictional company, **Meridian Works**. Employees a
 All people, policies and data are synthetic. Nothing here is real HR advice and no real system is touched.
 
 - **Live app:** https://meridian-hr-assistant-mj9l.onrender.com (free tier: the first request after idle takes 1 to 1.5 minutes, see [Cold starts](#cold-starts-on-the-free-tier))
-- **Health check:** https://meridian-hr-assistant-mj9l.onrender.com/health
+- **Health check:** https://meridian-hr-assistant-mj9l.onrender.com/health (JSON) and https://meridian-hr-assistant-mj9l.onrender.com/status (graphical view)
 - **Design, tool schemas, guardrails and evaluation:** [design-and-evaluation.md](design-and-evaluation.md)
 - **Deployment details:** [deployed.md](deployed.md) · **AI tooling used:** [ai-tooling.md](ai-tooling.md)
 
@@ -118,6 +118,7 @@ $env:MCP_TRANSPORT="streamable-http"; $env:MCP_PORT="8001"; python -m mcp_server
 | Endpoint | Purpose |
 |---|---|
 | `GET /` | Chat UI |
+| `GET /status` | Graphical status page: the same information as `/health` and `/tools`, refreshed every 10 seconds |
 | `POST /chat` | `{"message", "employee_id"?, "history"?}` returns `answer`, `citations` (document, section, snippet), `tool_trace`, `pending_actions`, `artifacts`, `escalation`, `clarification`, `latency_ms` |
 | `POST /confirm` | `{"action_id", "employee_id"}` confirms a prepared mock ticket |
 | `POST /cancel` | Cancels a prepared action |

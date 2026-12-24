@@ -85,3 +85,10 @@ def test_json_responses_declare_utf8():
         assert "charset=utf-8" in c.get("/health").headers["content-type"]
         r = c.post("/chat", json={"message": "PTO notice and balance for Feb 8-10?", "employee_id": "E002"})
         assert "charset=utf-8" in r.headers["content-type"] and "§" in r.text
+
+
+def test_status_page_is_served_and_reads_the_json_endpoints():
+    with TestClient(create_app(chat_fn=lambda *a, **k: None)) as c:
+        r = c.get("/status")
+        assert r.status_code == 200 and "text/html" in r.headers["content-type"]
+        assert 'fetch("/health"' in r.text and 'fetch("/tools"' in r.text

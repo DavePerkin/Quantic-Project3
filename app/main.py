@@ -144,6 +144,11 @@ def create_app(chat_fn=None, rate_limit_per_minute: int | None = None) -> FastAP
     async def index():
         return FileResponse(STATIC / "index.html")
 
+    @app.get("/status", include_in_schema=False)
+    async def status_page():
+        """Human-readable view of /health and /tools (the JSON endpoints stay as they are)."""
+        return FileResponse(STATIC / "status.html")
+
     @app.get("/health")
     async def health():
         mcp: MCPClient = app.state.mcp
